@@ -2041,6 +2041,7 @@ struct controller_impl {
       }
 
       protocol_features.init( db );
+      authorization.validate_mldsa87_permissions();
 
       // At startup, no transaction specific logging is possible
       if (auto dm_logger = get_deep_mind_logger(false)) {
@@ -3048,6 +3049,12 @@ struct controller_impl {
          };
 
          try {
+            for( const auto& sig : trn.signatures ) {
+               EOS_ASSERT( sig.which() != fc::crypto::mldsa87::type_index ||
+                           is_builtin_activated( builtin_protocol_feature_t::mldsa87_auth ),
+                           unactivated_signature_type, "ML-DSA-87 signature requires MLDSA87_AUTH" );
+            }
+
             if( trx->implicit() ) {
                trx_context.init_for_implicit_trx();
                trx_context.enforce_whiteblacklist = false;

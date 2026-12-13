@@ -3,6 +3,7 @@
 #include <fc/crypto/elliptic.hpp>
 #include <fc/crypto/elliptic_r1.hpp>
 #include <fc/crypto/elliptic_webauthn.hpp>
+#include <fc/crypto/mldsa87.hpp>
 #include <fc/reflect/reflect.hpp>
 #include <fc/reflect/variant.hpp>
 
@@ -12,19 +13,24 @@ namespace fc { namespace crypto {
       constexpr const char* signature_prefix[] = {
          "K1",
          "R1",
-         "WA"
+         "WA",
+         mldsa87::type_prefix
       };
    };
 
    class signature
    {
       public:
-         using storage_type = std::variant<ecc::signature_shim, r1::signature_shim, webauthn::signature>;
+         using storage_type = std::variant<ecc::signature_shim, r1::signature_shim, webauthn::signature, mldsa87::signature>;
 
          signature() = default;
          signature( signature&& ) = default;
          signature( const signature& ) = default;
          signature& operator= (const signature& ) = default;
+
+         explicit signature( mldsa87::signature s )
+         :_storage(std::move(s))
+         {}
 
          // serialize to/from string
          explicit signature(const std::string& base58str);

@@ -143,6 +143,24 @@ namespace eosio { namespace chain {
       });
    }
 
+   bool authorization_manager::is_key_type_activated( size_t type )const {
+      if( type == fc::crypto::mldsa87::type_index )
+         return _control.is_builtin_activated( builtin_protocol_feature_t::mldsa87_auth );
+      return type < _db.get<protocol_state_object>().num_supported_key_types;
+   }
+
+   void authorization_manager::validate_mldsa87_permissions() const {
+      if( _control.is_builtin_activated( builtin_protocol_feature_t::mldsa87_auth ) )
+         return;
+
+      for( const auto& permission : _db.get_index<permission_index>() ) {
+         for( const auto& key : permission.auth.keys ) {
+            EOS_ASSERT( key.key.pubkey.index() != fc::crypto::mldsa87::type_index, unactivated_key_type,
+                        "ML-DSA-87 permission requires MLDSA87_AUTH" );
+         }
+      }
+   }
+
    const permission_object& authorization_manager::create_permission( account_name account,
                                                                       permission_name name,
                                                                       permission_id_type parent,
@@ -152,7 +170,7 @@ namespace eosio { namespace chain {
                                                                     )
    {
       for(const key_weight& k: auth.keys)
-         EOS_ASSERT(k.key.which() < _db.get<protocol_state_object>().num_supported_key_types, unactivated_key_type,
+         EOS_ASSERT(is_key_type_activated(k.key.which()), unactivated_key_type,
            "Unactivated key type used when creating permission");
 
       auto creation_time = initial_creation_time;
@@ -188,7 +206,7 @@ namespace eosio { namespace chain {
                                                                     )
    {
       for(const key_weight& k: auth.keys)
-         EOS_ASSERT(k.key.which() < _db.get<protocol_state_object>().num_supported_key_types, unactivated_key_type,
+         EOS_ASSERT(is_key_type_activated(k.key.which()), unactivated_key_type,
            "Unactivated key type used when creating permission");
 
       auto creation_time = initial_creation_time;
@@ -217,7 +235,7 @@ namespace eosio { namespace chain {
 
    void authorization_manager::modify_permission( const permission_object& permission, const authority& auth, bool is_trx_transient ) {
       for(const key_weight& k: auth.keys)
-         EOS_ASSERT(k.key.which() < _db.get<protocol_state_object>().num_supported_key_types, unactivated_key_type,
+         EOS_ASSERT(is_key_type_activated(k.key.which()), unactivated_key_type,
            "Unactivated key type used when modifying permission");
 
       _db.modify( permission, [&](permission_object& po) {

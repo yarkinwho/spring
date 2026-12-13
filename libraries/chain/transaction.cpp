@@ -151,10 +151,14 @@ uint32_t packed_transaction::get_prunable_size()const {
 }
 
 size_t packed_transaction::get_estimated_size()const {
+   size_t signature_size = signatures.size() * sizeof( signature_type );
+   for( const auto& sig : signatures )
+      signature_size += sig.variable_size();
+
    // transaction is stored packed (only transaction minus signed_transaction members) and unpacked (signed_transaction),
    // double packed size, packed cfd size, and signature size to account for signed_transaction unpacked_trx size
    return sizeof(*this) +
-          (signatures.size() * sizeof( signature_type )) * 2 +
+          signature_size * 2 +
           packed_context_free_data.size() * 2 +
           packed_trx.size() * 2;
 }

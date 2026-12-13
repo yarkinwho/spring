@@ -1,4 +1,11 @@
-add_subdirectory(bssl EXCLUDE_FROM_ALL)
+# Keep upstream test targets (including benchmark) out of the Spring build.
+# Function scope preserves Spring's BUILD_TESTING setting.
+function(add_bundled_boringssl)
+   set(BUILD_TESTING OFF)
+   set(USE_CUSTOM_LIBCXX OFF)
+   add_subdirectory(bssl EXCLUDE_FROM_ALL)
+endfunction()
+add_bundled_boringssl()
 target_compile_options(fipsmodule PRIVATE -Wno-error)
 target_compile_options(crypto PRIVATE -Wno-error)
 target_compile_options(decrepit PRIVATE -Wno-error)
@@ -17,7 +24,7 @@ set_target_properties(decrepit PROPERTIES C_VISIBILITY_PRESET hidden)
 
 add_library(boringssl INTERFACE)
 target_link_libraries(boringssl INTERFACE crypto decrepit)
-target_include_directories(boringssl INTERFACE boringssl/src/include)
+target_include_directories(boringssl INTERFACE bssl/include)
 
 # avoid conflict with system lib
 set_target_properties(crypto PROPERTIES PREFIX libbs)

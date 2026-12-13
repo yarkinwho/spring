@@ -27,6 +27,7 @@ namespace eosio { namespace chain {
          size_t expected_snapshot_row_count() const;
          void add_to_snapshot( const snapshot_writer_ptr& snapshot, snapshot_written_row_counter& row_counter ) const;
          void read_from_snapshot( const snapshot_reader_ptr& snapshot, std::atomic_size_t& row_counter, boost::asio::io_context& ctx );
+         void validate_mldsa87_permissions() const;
 
          const permission_object& create_permission( account_name account,
                                                      permission_name name,
@@ -122,6 +123,7 @@ namespace eosio { namespace chain {
          const controller&    _control;
          chainbase::database& _db;
 
+         bool             is_key_type_activated( size_t type )const;
          void             check_updateauth_authorization( const updateauth& update, const vector<permission_level>& auths )const;
          void             check_deleteauth_authorization( const deleteauth& del, const vector<permission_level>& auths )const;
          void             check_linkauth_authorization( const linkauth& link, const vector<permission_level>& auths )const;

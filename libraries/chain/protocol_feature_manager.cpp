@@ -363,6 +363,18 @@ host function call will trigger a transition to the Savanna consensus algorithm.
               builtin_protocol_feature_t::disable_deferred_trxs_stage_2
             }
          } )
+         (  builtin_protocol_feature_t::mldsa87_auth, builtin_protocol_feature_spec{
+            "MLDSA87_AUTH",
+            fc::variant("a6e1d3cf40274861415f54a52ae56e578a117c22920c13e7dcc1107fc81547ac").as<digest_type>(),
+            // SHA256 hash of the raw message below within the comment delimiters (exclude newline after /*) (do not modify message below).
+/*
+Builtin protocol feature: MLDSA87_AUTH
+
+Enables ML-DSA-87 keys in account authorities and ML-DSA-87 transaction signatures.
+Does not enable ML-DSA-87 producer keys or cryptographic intrinsics.
+*/
+            {builtin_protocol_feature_t::webauthn_key}
+         } )
    ;
 
 

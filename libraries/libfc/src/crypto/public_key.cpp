@@ -4,6 +4,9 @@
 
 namespace fc { namespace crypto {
 
+   static_assert(fc::get_index<public_key::storage_type, mldsa87::public_key>() == mldsa87::type_index);
+   static_assert(std::size(config::public_key_prefix) == std::variant_size_v<public_key::storage_type>);
+
    struct recovery_visitor : fc::visitor<public_key::storage_type> {
       recovery_visitor(const sha256& digest, bool check_canonical)
       :_digest(digest)
@@ -30,6 +33,13 @@ namespace fc { namespace crypto {
 
    static public_key::storage_type parse_base58(const std::string& base58str)
    {
+      if(prefix_matches(mldsa87::public_key_prefix, base58str)) {
+         constexpr auto prefix_size = const_strlen(mldsa87::public_key_prefix);
+         FC_ASSERT(base58str.size() <= prefix_size + mldsa87::public_key_base58_size, "ML-DSA-87 public key text too long");
+         FC_ASSERT(base58str.find_first_not_of(mldsa87::base58_chars, prefix_size) == std::string::npos,
+                   "Invalid ML-DSA-87 public key text");
+      }
+
       constexpr auto legacy_prefix = config::public_key_legacy_prefix;
       if(prefix_matches(legacy_prefix, base58str) && base58str.find('_') == std::string::npos ) {
          auto sub_str = base58str.substr(const_strlen(legacy_prefix));
