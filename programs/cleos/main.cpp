@@ -247,7 +247,9 @@ void add_standard_transaction_options(CLI::App* cmd, string default_permission =
 }
 
 bool is_public_key_str(const std::string& potential_key_str) {
-   return boost::istarts_with(potential_key_str, "EOS") || boost::istarts_with(potential_key_str, "PUB_R1") ||  boost::istarts_with(potential_key_str, "PUB_K1") ||  boost::istarts_with(potential_key_str, "PUB_WA");
+   return boost::istarts_with(potential_key_str, "EOS") || boost::istarts_with(potential_key_str, "PUB_R1") ||
+          boost::istarts_with(potential_key_str, "PUB_K1") || boost::istarts_with(potential_key_str, "PUB_WA") ||
+          boost::istarts_with(potential_key_str, "PUB_MLDSA87_");
 }
 
 class signing_keys_option {
@@ -2845,16 +2847,23 @@ int main( int argc, char** argv ) {
    create->require_subcommand();
 
    bool r1 = false;
+   string create_key_type = "K1";
    string key_file;
    bool print_console = false;
    // create key
-   auto create_key = create->add_subcommand("key", localized("Create a new keypair and print the public and private keys"))->callback( [&r1, &key_file, &print_console](){
+   auto create_key = create->add_subcommand("key", localized("Create a new keypair and print the public and private keys"))->callback( [&r1, &create_key_type, &key_file, &print_console](){
       if (key_file.empty() && !print_console) {
          std::cerr << "ERROR: Either indicate a file using \"--file\" or pass \"--to-console\"" << std::endl;
          return;
       }
 
-      auto pk    = r1 ? private_key_type::generate_r1() : private_key_type::generate();
+      private_key_type pk;
+      if (create_key_type == "MLDSA87")
+         pk = private_key_type::generate_mldsa87();
+      else if (r1 || create_key_type == "R1")
+         pk = private_key_type::generate_r1();
+      else
+         pk = private_key_type::generate();
       auto privs = pk.to_string({});
       auto pubs  = pk.get_public_key().to_string({});
       if (print_console) {
@@ -2868,6 +2877,8 @@ int main( int argc, char** argv ) {
       }
    });
    create_key->add_flag( "--r1", r1, "Generate a key using the R1 curve (iPhone), instead of the K1 curve (Bitcoin)"  );
+   create_key->add_option("--type", create_key_type, localized("Key type to create (K1/R1/MLDSA87)"))->capture_default_str()
+             ->transform(CLI::IsMember({"K1", "R1", "MLDSA87"}, CLI::ignore_case))->excludes("--r1");
    create_key->add_option("-f,--file", key_file, localized("Name of file to write private/public key output to. (Must be set, unless \"--to-console\" is passed"));
    create_key->add_flag( "--to-console", print_console, localized("Print private/public keys to console."));
 
@@ -3756,7 +3767,7 @@ int main( int argc, char** argv ) {
    string wallet_key_str;
    auto importWallet = wallet->add_subcommand("import", localized("Import private key into wallet"));
    importWallet->add_option("-n,--name", wallet_name, localized("The name of the wallet to import key into"));
-   importWallet->add_option("--private-key", wallet_key_str, localized("Private key in WIF format to import"))->expected(0, 1);
+   importWallet->add_option("--private-key", wallet_key_str, localized("Private key in WIF or PVT format to import"))->expected(0, 1);
    importWallet->callback([&wallet_name, &wallet_key_str] {
       if( wallet_key_str.size() == 0 ) {
          std::cout << localized("private key: ");
@@ -3782,7 +3793,7 @@ int main( int argc, char** argv ) {
    string wallet_rm_key_str;
    auto removeKeyWallet = wallet->add_subcommand("remove_key", localized("Remove key from wallet"));
    removeKeyWallet->add_option("-n,--name", wallet_name, localized("The name of the wallet to remove key from"));
-   removeKeyWallet->add_option("key", wallet_rm_key_str, localized("Public key in WIF format to remove"))->required();
+   removeKeyWallet->add_option("key", wallet_rm_key_str, localized("Public key to remove"))->required();
    removeKeyWallet->add_option("--password", wallet_pw, localized("The password returned by wallet create"))->expected(0, 1);
    removeKeyWallet->callback([&wallet_name, &wallet_pw, &wallet_rm_key_str] {
       prompt_for_wallet_password(wallet_pw, wallet_name);
@@ -3801,7 +3812,7 @@ int main( int argc, char** argv ) {
    string wallet_create_key_type;
    auto createKeyInWallet = wallet->add_subcommand("create_key", localized("Create private key within wallet"));
    createKeyInWallet->add_option("-n,--name", wallet_name, localized("The name of the wallet to create key into"))->capture_default_str();
-   createKeyInWallet->add_option("key_type", wallet_create_key_type, localized("Key type to create (K1/R1)"))->type_name("K1/R1")->capture_default_str();
+   createKeyInWallet->add_option("key_type", wallet_create_key_type, localized("Key type to create (K1/R1/MLDSA87)"))->type_name("K1/R1/MLDSA87")->capture_default_str();
    createKeyInWallet->callback([&wallet_name, &wallet_create_key_type] {
       //an empty key type is allowed -- it will let the underlying wallet pick which type it prefers
       fc::variants vs = {fc::variant(wallet_name), fc::variant(wallet_create_key_type)};
@@ -3825,7 +3836,7 @@ int main( int argc, char** argv ) {
    });
 
    // list private keys
-   auto listPrivKeys = wallet->add_subcommand("private_keys", localized("List of private keys from an unlocked wallet in wif or PVT_R1 format."));
+   auto listPrivKeys = wallet->add_subcommand("private_keys", localized("List of private keys from an unlocked wallet in WIF or PVT format."));
    listPrivKeys->add_option("-n,--name", wallet_name, localized("The name of the wallet to list keys from"))->capture_default_str();
    listPrivKeys->add_option("--password", wallet_pw, localized("The password returned by wallet create"))->expected(0, 1);
    listPrivKeys->callback([&wallet_name, &wallet_pw] {

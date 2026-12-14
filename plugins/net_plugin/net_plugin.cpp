@@ -16,6 +16,7 @@
 #include <fc/io/json.hpp>
 #include <fc/io/raw.hpp>
 #include <fc/variant_object.hpp>
+#include <fc/crypto/mldsa87.hpp>
 #include <fc/crypto/rand.hpp>
 #include <fc/exception/exception.hpp>
 #include <fc/time.hpp>
@@ -3360,6 +3361,11 @@ namespace eosio {
       // that really aren't handshake messages can be quickly discarded without
       // affecting state.
       bool valid = true;
+      if (msg.key.which() == fc::crypto::mldsa87::type_index ||
+          msg.sig.which() == fc::crypto::mldsa87::type_index) {
+         peer_wlog( this, "Handshake message validation: ML-DSA-87 authentication is not supported" );
+         valid = false;
+      }
       if (msg.fork_db_root_num > msg.fork_db_head_num) {
          peer_wlog( this, "Handshake message validation: last irreversible (${i}) is greater than fhead (${h})",
                   ("i", msg.fork_db_root_num)("h", msg.fork_db_head_num) );
@@ -4488,7 +4494,10 @@ namespace eosio {
          if( options.count( "peer-key" )) {
             const std::vector<std::string> key_strings = options["peer-key"].as<std::vector<std::string>>();
             for( const std::string& key_string : key_strings ) {
-               allowed_peers.push_back( dejsonify<chain::public_key_type>( key_string ));
+               auto key = dejsonify<chain::public_key_type>( key_string );
+               EOS_ASSERT( key.which() != fc::crypto::mldsa87::type_index, plugin_config_exception,
+                           "ML-DSA-87 keys are not supported for P2P authentication" );
+               allowed_peers.push_back( std::move(key) );
             }
          }
 
@@ -4497,7 +4506,12 @@ namespace eosio {
             for( const std::string& key_id_to_wif_pair_string : key_id_to_wif_pair_strings ) {
                auto key_id_to_wif_pair = dejsonify<std::pair<chain::public_key_type, std::string>>(
                      key_id_to_wif_pair_string );
-               private_keys[key_id_to_wif_pair.first] = fc::crypto::private_key( key_id_to_wif_pair.second );
+               EOS_ASSERT( key_id_to_wif_pair.first.which() != fc::crypto::mldsa87::type_index, plugin_config_exception,
+                           "ML-DSA-87 keys are not supported for P2P authentication" );
+               auto private_key = fc::crypto::private_key( key_id_to_wif_pair.second );
+               EOS_ASSERT( private_key.get_public_key().which() != fc::crypto::mldsa87::type_index, plugin_config_exception,
+                           "ML-DSA-87 keys are not supported for P2P authentication" );
+               private_keys[key_id_to_wif_pair.first] = std::move(private_key);
             }
          }
 

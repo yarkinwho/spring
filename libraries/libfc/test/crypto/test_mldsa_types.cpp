@@ -199,7 +199,7 @@ BOOST_AUTO_TEST_CASE(containers_and_resources) try {
    auto legacy_key = private_key::generate();
    BOOST_CHECK(legacy_key.get_public_key() < pub);
    BOOST_CHECK(legacy_key.sign(digest) < sig);
-   BOOST_CHECK_THROW(legacy_key.generate_shared_secret(pub), std::bad_variant_access);
+   BOOST_CHECK_THROW(legacy_key.generate_shared_secret(pub), fc::exception);
 
    auto changed = raw::pack(sig);
    changed.back() ^= 1;

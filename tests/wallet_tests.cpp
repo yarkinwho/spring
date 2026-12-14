@@ -5,6 +5,7 @@
 #include <boost/test/unit_test.hpp>
 #include <eosio/chain/authority.hpp>
 #include <eosio/chain/exceptions.hpp>
+#include <fc/filesystem.hpp>
 
 namespace eosio {
 
@@ -187,7 +188,7 @@ BOOST_AUTO_TEST_CASE(wallet_manager_test)
    wm.lock("testgen");
    std::filesystem::remove("testgen.wallet");
 
-   const string test_key_create_types[] = {"K1", "R1", "k1", ""};
+   const string test_key_create_types[] = {"K1", "R1", "MLDSA87", "k1", "mldsa87", ""};
    for(const string& key_type_to_create : test_key_create_types) {
       string pw = wm.create("testgen");
 
@@ -209,6 +210,76 @@ BOOST_AUTO_TEST_CASE(wallet_manager_test)
    BOOST_CHECK(std::filesystem::exists("test2.wallet"));
    std::filesystem::remove("test.wallet");
    std::filesystem::remove("test2.wallet");
+
+} FC_LOG_AND_RETHROW() }
+
+BOOST_AUTO_TEST_CASE(wallet_mldsa87_test)
+{ try {
+   using namespace eosio::wallet;
+
+   fc::temp_directory dir;
+   auto imported_key = private_key_type::generate_mldsa87();
+   auto imported_pub = imported_key.get_public_key();
+   auto digest = fc::sha256::hash("ML-DSA-87 wallet test");
+   auto chain_id = genesis_state().compute_chain_id();
+   public_key_type generated_pub;
+   private_key_type generated_key;
+   string password;
+
+   {
+      wallet_manager wm;
+      wm.set_dir(dir.path());
+      password = wm.create("pq");
+      generated_pub = public_key_type(wm.create_key("pq", "MLDSA87"));
+      generated_key = wm.list_keys("pq", password).at(generated_pub);
+      BOOST_CHECK_EQUAL(0u, generated_key.to_string({}).find("PVT_MLDSA87_"));
+      wm.import_key("pq", imported_key.to_string({}));
+      BOOST_CHECK_THROW(wm.import_key("pq", imported_key.to_string({})), chain::key_exist_exception);
+      BOOST_CHECK_EQUAL(2u, wm.get_public_keys().size());
+      BOOST_CHECK(public_key_type(wm.sign_digest(digest, imported_pub), digest) == imported_pub);
+
+      wm.lock("pq");
+      BOOST_CHECK_THROW(wm.sign_digest(digest, imported_pub), chain::wallet_missing_pub_key_exception);
+      BOOST_CHECK_THROW(wm.create_key("pq", "MLDSA87"), chain::wallet_locked_exception);
+      BOOST_CHECK_THROW(wm.list_keys("pq", password), chain::wallet_locked_exception);
+      BOOST_CHECK_THROW(wm.unlock("pq", "wrong password"), chain::wallet_invalid_password_exception);
+      wm.unlock("pq", password);
+      BOOST_CHECK(public_key_type(wm.sign_digest(digest, generated_pub), digest) == generated_pub);
+      wm.lock("pq");
+   }
+
+   // Restore the encrypted wallet in a new manager, without its previous in-memory keys.
+   std::filesystem::copy_file(dir.path() / "pq.wallet", dir.path() / "restored.wallet");
+   {
+      wallet_manager wm;
+      wm.set_dir(dir.path());
+      wm.open("restored");
+      BOOST_CHECK_THROW(wm.get_public_keys(), chain::wallet_locked_exception);
+      wm.unlock("restored", password);
+      auto keys = wm.list_keys("restored", password);
+      BOOST_CHECK(keys.at(generated_pub) == generated_key);
+      BOOST_CHECK(keys.at(imported_pub) == imported_key);
+
+      flat_set<public_key_type> required_keys{generated_pub, imported_pub};
+      auto trx = wm.sign_transaction(chain::signed_transaction{}, required_keys, chain_id);
+      BOOST_REQUIRE_EQUAL(2u, trx.signatures.size());
+      flat_set<public_key_type> recovered_keys;
+      trx.get_signature_keys(chain_id, fc::time_point::maximum(), recovered_keys);
+      BOOST_CHECK(recovered_keys == required_keys);
+
+      wm.remove_key("restored", password, imported_pub.to_string({}));
+      BOOST_CHECK_THROW(wm.sign_digest(digest, imported_pub), chain::wallet_missing_pub_key_exception);
+      BOOST_CHECK(public_key_type(wm.sign_digest(digest, generated_pub), digest) == generated_pub);
+      wm.lock_all();
+   }
+
+   wallet_manager wm;
+   wm.set_dir(dir.path());
+   wm.open("restored");
+   wm.unlock("restored", password);
+   BOOST_CHECK_EQUAL(1u, wm.get_public_keys().size());
+   BOOST_CHECK_THROW(wm.sign_digest(digest, imported_pub), chain::wallet_missing_pub_key_exception);
+   BOOST_CHECK(public_key_type(wm.sign_digest(digest, generated_pub), digest) == generated_pub);
 
 } FC_LOG_AND_RETHROW() }
 

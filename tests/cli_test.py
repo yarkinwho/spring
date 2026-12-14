@@ -5,6 +5,7 @@
 # CLI-related checks as well as test cases for CLI bugfixes.
 
 import datetime
+import json
 import subprocess
 import re
 import os
@@ -140,6 +141,49 @@ def cleos_sign_test():
     # Make sure signatures not empty
     assert(b'signatures' in output)
     assert(b'"signatures": []' not in output)
+
+def cleos_mldsa87_test():
+    """Test key selection and offline PQ signing without a wallet or node."""
+    cleos = ['./programs/cleos/cleos', '--no-auto-keosd']
+    chain = 'cf057bbfb72640471fd910bcb67639c22df9f92470936cddc1ade0e2f2e7dc4f'
+    key = None
+    for options, private_prefix, public_prefix in [
+            ([], '5', 'EOS'),
+            (['--r1'], 'PVT_R1_', 'PUB_R1_'),
+            (['--type', 'K1'], '5', 'EOS'),
+            (['--type', 'R1'], 'PVT_R1_', 'PUB_R1_'),
+            (['--type', 'MLDSA87'], 'PVT_MLDSA87_', 'PUB_MLDSA87_'),
+            (['--type', 'mldsa87'], 'PVT_MLDSA87_', 'PUB_MLDSA87_')]:
+        output = subprocess.check_output(cleos + ['create', 'key', '--to-console'] + options).decode()
+        keys = dict(line.split(': ', 1) for line in output.strip().splitlines())
+        assert(keys['Private key'].startswith(private_prefix))
+        assert(keys['Public key'].startswith(public_prefix))
+        if private_prefix == 'PVT_MLDSA87_':
+            key = keys['Private key']
+
+    for options in [['--type', 'unknown'], ['--type', 'MLDSA87', '--r1'], ['--type', 'R1', '--r1']]:
+        result = subprocess.run(cleos + ['create', 'key', '--to-console'] + options,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        assert(result.returncode != 0)
+        assert(b'Private key:' not in result.stdout)
+
+    assert(key is not None)
+    packed_trx = json.dumps({'signatures': [], 'compression': 'none',
+                            'packed_context_free_data': '', 'packed_trx': '00' * 16})
+    for trx in ['{}', packed_trx]:
+        output = subprocess.check_output(cleos + ['sign', '-c', chain, '-k', trx],
+                                         input=key.encode(), stderr=subprocess.DEVNULL)
+        signed = json.loads(output)
+        assert(len(signed['signatures']) == 1)
+        assert(signed['signatures'][0].startswith('SIG_MLDSA87_'))
+        if trx == packed_trx:
+            assert(signed['packed_trx'] == '00' * 16)
+
+    invalid_key = key[:-1] + ('1' if key[-1] != '1' else '2')
+    result = subprocess.run(cleos + ['sign', '-c', chain, '-k', '{}'],
+                            input=invalid_key.encode(), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    assert(result.returncode != 0)
+    assert(invalid_key.encode() not in result.stderr)
 
 def processCleosCommand(cmd):
     outs = None
@@ -424,6 +468,7 @@ cli11_bugfix_test()
 
 cli11_optional_option_arg_test()
 cleos_sign_test()
+cleos_mldsa87_test()
 
 cleos_abi_file_test()
 abi_file_with_nodeos_test()

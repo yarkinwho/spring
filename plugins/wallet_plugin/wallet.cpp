@@ -14,6 +14,9 @@
 #include <fc/io/json.hpp>
 #include <fc/crypto/aes.hpp>
 #include <fc/crypto/hex.hpp>
+#include <fc/scoped_exit.hpp>
+
+#include <openssl/mem.h>
 
 #include <boost/range/adaptor/map.hpp>
 #include <boost/range/algorithm/copy.hpp>
@@ -70,6 +73,7 @@ public:
          data.keys = _keys;
          data.checksum = _checksum;
          auto plain_txt = fc::raw::pack(data);
+         auto clear_plain_txt = fc::make_scoped_exit([&]() { OPENSSL_cleanse(plain_txt.data(), plain_txt.size()); });
          _wallet.cipher_keys = fc::aes_encrypt( data.checksum, plain_txt );
       }
    }
@@ -178,6 +182,8 @@ public:
          priv_key = fc::crypto::private_key::generate<fc::ecc::private_key_shim>();
       else if(key_type == "R1")
          priv_key = fc::crypto::private_key::generate<fc::crypto::r1::private_key_shim>();
+      else if(key_type == "MLDSA87")
+         priv_key = fc::crypto::private_key::generate_mldsa87();
       else
          EOS_THROW(chain::unsupported_key_type_exception, "Key type \"${kt}\" not supported by software wallet", ("kt", key_type));
 
@@ -352,6 +358,7 @@ void soft_wallet::unlock(string password)
    FC_ASSERT(password.size() > 0);
    auto pw = fc::sha512::hash(password.c_str(), password.size());
    vector<char> decrypted = fc::aes_decrypt(pw, my->_wallet.cipher_keys);
+   auto clear_decrypted = fc::make_scoped_exit([&]() { OPENSSL_cleanse(decrypted.data(), decrypted.size()); });
    auto pk = fc::raw::unpack<plain_keys>(decrypted);
    FC_ASSERT(pk.checksum == pw);
    my->_keys = std::move(pk.keys);
@@ -364,6 +371,7 @@ void soft_wallet::check_password(string password)
    FC_ASSERT(password.size() > 0);
    auto pw = fc::sha512::hash(password.c_str(), password.size());
    vector<char> decrypted = fc::aes_decrypt(pw, my->_wallet.cipher_keys);
+   auto clear_decrypted = fc::make_scoped_exit([&]() { OPENSSL_cleanse(decrypted.data(), decrypted.size()); });
    auto pk = fc::raw::unpack<plain_keys>(decrypted);
    FC_ASSERT(pk.checksum == pw);
 } EOS_RETHROW_EXCEPTIONS(chain::wallet_invalid_password_exception,

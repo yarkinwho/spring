@@ -1,6 +1,8 @@
 #include <fc/crypto/mldsa87.hpp>
+#include <fc/scoped_exit.hpp>
 
 #include <openssl/bytestring.h>
+#include <openssl/mem.h>
 #include <openssl/mldsa.h>
 
 #include <cstring>
@@ -9,6 +11,7 @@ namespace fc { namespace crypto { namespace mldsa87 {
 
 static_assert(public_key_size == MLDSA87_PUBLIC_KEY_BYTES);
 static_assert(signature_size == MLDSA87_SIGNATURE_BYTES);
+static_assert(private_key_seed_size == MLDSA_SEED_BYTES);
 
 namespace {
    bool parse_public_key(const std::vector<uint8_t>& data, MLDSA87_public_key& key) {
@@ -18,6 +21,18 @@ namespace {
       CBS encoded_key;
       CBS_init(&encoded_key, data.data(), data.size());
       return MLDSA87_parse_public_key(&key, &encoded_key) == 1;
+   }
+
+   public_key public_from_private(const MLDSA87_private_key& key) {
+      MLDSA87_public_key pub;
+      FC_ASSERT(MLDSA87_public_from_private(&pub, &key) == 1, "Unable to derive ML-DSA-87 public key");
+      std::vector<uint8_t> data(public_key_size);
+      CBB encoded_key;
+      CBB_init_fixed(&encoded_key, data.data(), data.size());
+      auto cleanup = fc::make_scoped_exit([&]() { CBB_cleanup(&encoded_key); });
+      FC_ASSERT(MLDSA87_marshal_public_key(&encoded_key, &pub) == 1, "Unable to encode ML-DSA-87 public key");
+      FC_ASSERT(CBB_len(&encoded_key) == public_key_size, "Invalid ML-DSA-87 public key length");
+      return public_key(std::move(data));
    }
 }
 
@@ -58,6 +73,67 @@ size_t signature::get_hash() const {
    size_t result;
    std::memcpy(&result, digest.data(), sizeof(result));
    return result;
+}
+
+private_key::private_key(const seed_type& data) :
+   seed(data), initialized(true) {
+}
+
+private_key::private_key(private_key&& other) noexcept :
+   seed(other.seed), initialized(other.initialized) {
+   other.clear();
+}
+
+private_key& private_key::operator=(private_key&& other) noexcept {
+   if(this != &other) {
+      seed = other.seed;
+      initialized = other.initialized;
+      other.clear();
+   }
+   return *this;
+}
+
+private_key::~private_key() {
+   clear();
+}
+
+void private_key::clear() {
+   OPENSSL_cleanse(seed.data(), seed.size());
+   initialized = false;
+}
+
+private_key private_key::generate() {
+   private_key result;
+   MLDSA87_private_key expanded_key;
+   auto cleanup = fc::make_scoped_exit([&]() { OPENSSL_cleanse(&expanded_key, sizeof(expanded_key)); });
+   std::array<uint8_t, public_key_size> encoded_key;
+   FC_ASSERT(MLDSA87_generate_key(encoded_key.data(), result.seed.data(), &expanded_key) == 1,
+             "Unable to generate ML-DSA-87 private key");
+   result.initialized = true;
+   return result;
+}
+
+public_key private_key::get_public_key() const {
+   FC_ASSERT(initialized, "Uninitialized ML-DSA-87 private key");
+   MLDSA87_private_key expanded_key;
+   auto cleanup = fc::make_scoped_exit([&]() { OPENSSL_cleanse(&expanded_key, sizeof(expanded_key)); });
+   FC_ASSERT(MLDSA87_private_key_from_seed(&expanded_key, seed.data(), seed.size()) == 1,
+             "Unable to expand ML-DSA-87 private key");
+   return public_from_private(expanded_key);
+}
+
+signature private_key::sign(const sha256& digest, bool) const {
+   FC_ASSERT(initialized, "Uninitialized ML-DSA-87 private key");
+   MLDSA87_private_key expanded_key;
+   auto cleanup = fc::make_scoped_exit([&]() { OPENSSL_cleanse(&expanded_key, sizeof(expanded_key)); });
+   FC_ASSERT(MLDSA87_private_key_from_seed(&expanded_key, seed.data(), seed.size()) == 1,
+             "Unable to expand ML-DSA-87 private key");
+   std::vector<uint8_t> data(signature_size);
+   FC_ASSERT(MLDSA87_sign(data.data(), &expanded_key,
+                         reinterpret_cast<const uint8_t*>(digest.data()), digest.data_size(),
+                         signature_context, sizeof(signature_context) - 1) == 1,
+             "Unable to sign with ML-DSA-87 private key");
+   return signature(public_from_private(expanded_key), std::move(data));
 }
 
 }}} // fc::crypto::mldsa87

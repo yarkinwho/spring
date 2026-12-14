@@ -12,6 +12,7 @@
 #include <eosio/chain/fork_database.hpp>
 #include <eosio/resource_monitor_plugin/resource_monitor_plugin.hpp>
 
+#include <fc/crypto/mldsa87.hpp>
 #include <fc/io/json.hpp>
 #include <fc/log/logger_config.hpp>
 #include <fc/scoped_exit.hpp>
@@ -1350,6 +1351,8 @@ void producer_plugin_impl::plugin_initialize(const boost::program_options::varia
             const auto v = app().get_plugin<signature_provider_plugin>().signature_provider_for_specification(key_spec_pair);
             if (v) {
                const auto& [pubkey, provider] = *v;
+               EOS_ASSERT(pubkey.which() != fc::crypto::mldsa87::type_index, plugin_config_exception,
+                          "ML-DSA-87 keys are not supported for block production");
                _signature_providers[pubkey] = provider;
             }
             const auto bls = app().get_plugin<signature_provider_plugin>().bls_public_key_for_specification(key_spec_pair);
@@ -1358,13 +1361,13 @@ void producer_plugin_impl::plugin_initialize(const boost::program_options::varia
                _finalizer_keys[pubkey.to_string()] = privkey.to_string();
             }
          } catch(secure_enclave_exception& e) {
-            elog("Error with Secure Enclave signature provider: ${e}; ignoring ${val}", ("e", e.top_message())("val", key_spec_pair));
+            elog("Error with Secure Enclave signature provider: ${e}", ("e", e.top_message()));
             throw;
          } catch (fc::exception& e) {
-            elog("Malformed signature provider: \"${val}\": ${e}, ignoring!", ("val", key_spec_pair)("e", e));
+            elog("Malformed signature provider: ${e}", ("e", e));
             throw;
          } catch (...) {
-            elog("Malformed signature provider: \"${val}\", ignoring!", ("val", key_spec_pair));
+            elog("Malformed signature provider");
             throw;
          }
       }
