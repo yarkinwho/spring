@@ -8,19 +8,20 @@
 
 namespace eosio { namespace chain {
 
-struct shared_mldsa87_key {
-   shared_mldsa87_key() = default;
+template<typename PublicKey, size_t Size>
+struct shared_pq_key {
+   shared_pq_key() = default;
 
-   explicit shared_mldsa87_key(const fc::crypto::mldsa87::public_key& key) :
-      data(fc::raw::pack_size(key), boost::container::default_init_t()) {
+   explicit shared_pq_key(const PublicKey& key) :
+      data(Size, boost::container::default_init_t()) {
       fc::datastream<char*> ds(data.mutable_data(), data.size());
       fc::raw::pack(ds, key);
    }
 
-   fc::crypto::mldsa87::public_key to_public_key() const {
-      FC_ASSERT(data.size() == fc::crypto::mldsa87::public_key_size, "Invalid ML-DSA-87 public key length");
+   PublicKey to_public_key() const {
+      FC_ASSERT(data.size() == Size, "Invalid PQ public key length");
       fc::datastream<const char*> ds(data.data(), data.size());
-      fc::crypto::mldsa87::public_key key;
+      PublicKey key;
       fc::raw::unpack(ds, key);
       return key;
    }
@@ -28,7 +29,11 @@ struct shared_mldsa87_key {
    shared_string data;
 };
 
-using shared_public_key_data = std::variant<fc::ecc::public_key_shim, fc::crypto::r1::public_key_shim, shared_string, shared_mldsa87_key>;
+using shared_mldsa87_key = shared_pq_key<fc::crypto::mldsa87::public_key, fc::crypto::mldsa87::public_key_size>;
+using shared_falcon1024_key = shared_pq_key<fc::crypto::falcon1024::public_key, fc::crypto::falcon1024::public_key_size>;
+
+using shared_public_key_data = std::variant<fc::ecc::public_key_shim, fc::crypto::r1::public_key_shim, shared_string,
+                                            shared_mldsa87_key, shared_falcon1024_key>;
 
 struct shared_public_key {
    explicit shared_public_key( shared_public_key_data&& p ) :
@@ -46,7 +51,7 @@ struct shared_public_key {
             fc::raw::unpack(ds, pub);
             public_key_storage = pub;
          },
-         [&](const shared_mldsa87_key& pq) {
+         [&]<typename Key, size_t Size>(const shared_pq_key<Key, Size>& pq) {
             public_key_storage = pq.to_public_key();
          }
       }, pubkey);
@@ -73,8 +78,8 @@ struct shared_public_key {
          [&](const shared_string& wa) {
             return wa == std::get<shared_string>(rhs.pubkey);
          },
-         [&](const shared_mldsa87_key& pq) {
-            return pq.data == std::get<shared_mldsa87_key>(rhs.pubkey).data;
+         [&]<typename Key, size_t Size>(const shared_pq_key<Key, Size>& pq) {
+            return pq.data == std::get<shared_pq_key<Key, Size>>(rhs.pubkey).data;
          }
       }, lhs.pubkey);
    }
@@ -96,8 +101,8 @@ struct shared_public_key {
             fc::raw::unpack(ds, pub);
             return pub == std::get<fc::crypto::webauthn::public_key>(r._storage);
          },
-         [&](const shared_mldsa87_key& pq) {
-            return pq.to_public_key() == std::get<fc::crypto::mldsa87::public_key>(r._storage);
+         [&]<typename Key, size_t Size>(const shared_pq_key<Key, Size>& pq) {
+            return pq.to_public_key() == std::get<Key>(r._storage);
          }
       }, l.pubkey);
    }
@@ -162,6 +167,9 @@ struct shared_key_weight {
          },
          [&](const fc::crypto::mldsa87::public_key& pq) {
             key.pubkey.emplace<shared_mldsa87_key>(pq);
+         },
+         [&](const fc::crypto::falcon1024::public_key& pq) {
+            key.pubkey.emplace<shared_falcon1024_key>(pq);
          }
       }, k.key._storage);
    }
@@ -392,6 +400,7 @@ namespace fc {
 } // namespace fc
 
 FC_REFLECT(eosio::chain::shared_mldsa87_key, (data) )
+FC_REFLECT(eosio::chain::shared_falcon1024_key, (data) )
 FC_REFLECT(eosio::chain::permission_level_weight, (permission)(weight) )
 FC_REFLECT(eosio::chain::key_weight, (key)(weight) )
 FC_REFLECT(eosio::chain::wait_weight, (wait_sec)(weight) )

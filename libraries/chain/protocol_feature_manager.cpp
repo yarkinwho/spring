@@ -365,15 +365,34 @@ host function call will trigger a transition to the Savanna consensus algorithm.
          } )
          (  builtin_protocol_feature_t::mldsa87_auth, builtin_protocol_feature_spec{
             "MLDSA87_AUTH",
-            fc::variant("a6e1d3cf40274861415f54a52ae56e578a117c22920c13e7dcc1107fc81547ac").as<digest_type>(),
+            fc::variant("72e9252c0bc5537be05dd9f3f0021380fb62a3189f2c7daba9fa4bea77fd5bb4").as<digest_type>(),
             // SHA256 hash of the raw message below within the comment delimiters (exclude newline after /*) (do not modify message below).
 /*
 Builtin protocol feature: MLDSA87_AUTH
 
 Enables ML-DSA-87 keys in account authorities and ML-DSA-87 transaction signatures.
-Does not enable ML-DSA-87 producer keys or cryptographic intrinsics.
+The recover_key and assert_recover_key intrinsics verify the embedded public
+key with the same digest domain as transaction authorization. Does not enable
+ML-DSA-87 producer keys or finalizer policies.
 */
             {builtin_protocol_feature_t::webauthn_key}
+         } )
+         (  builtin_protocol_feature_t::falcon1024_auth, builtin_protocol_feature_spec{
+            "FALCON1024_AUTH",
+            fc::variant("7b27f32267073a0dd488bd95e3d84c0013389eb2f47f92e5b1462488803280fc").as<digest_type>(),
+            // SHA256 hash of the raw message below within the comment delimiters (exclude newline after /*) (do not modify message below).
+/*
+Builtin protocol feature: FALCON1024_AUTH
+
+Enables Falcon-1024 keys in account authorities and Falcon-1024 transaction signatures.
+Public keys and signatures have variant index 4. Each signature contains a
+1793-byte public key followed by a 1280-byte padded Falcon-1024 signature over
+ASCII(Antelope-Falcon1024-Digest-v1) without a trailing NUL and the 32-byte digest.
+The recover_key and assert_recover_key intrinsics verify the embedded public
+key with the same digest domain as transaction authorization. Does not enable
+Falcon-1024 producer keys or finalizer policies.
+*/
+            {builtin_protocol_feature_t::mldsa87_auth}
          } )
    ;
 

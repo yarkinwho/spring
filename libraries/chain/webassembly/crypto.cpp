@@ -1,5 +1,5 @@
 #include <eosio/chain/webassembly/interface.hpp>
-#include <eosio/chain/protocol_state_object.hpp>
+#include <eosio/chain/authorization_manager.hpp>
 #include <eosio/chain/transaction_context.hpp>
 #include <eosio/chain/apply_context.hpp>
 #include <fc/io/datastream.hpp>
@@ -41,9 +41,12 @@ namespace eosio::chain::webassembly {
       fc::raw::unpack( ds, s );
       fc::raw::unpack( pubds, p );
 
-      EOS_ASSERT(s.which() < context.db.get<protocol_state_object>().num_supported_key_types, unactivated_signature_type,
+      if (s.which() == fc::crypto::mldsa87::type_index || s.which() == fc::crypto::falcon1024::type_index)
+         EOS_ASSERT(!ds.remaining() && !pubds.remaining(), crypto_api_exception, "Trailing bytes in PQ signature or key");
+
+      EOS_ASSERT(context.control.get_authorization_manager().is_key_type_activated(s.which()), unactivated_signature_type,
         "Unactivated signature type used during assert_recover_key");
-      EOS_ASSERT(p.which() < context.db.get<protocol_state_object>().num_supported_key_types, unactivated_key_type,
+      EOS_ASSERT(context.control.get_authorization_manager().is_key_type_activated(p.which()), unactivated_key_type,
         "Unactivated key type used when creating assert_recover_key");
 
       if(context.control.is_speculative_block())
@@ -61,7 +64,10 @@ namespace eosio::chain::webassembly {
       fc::datastream<const char*> ds( sig.data(), sig.size() );
       fc::raw::unpack(ds, s);
 
-      EOS_ASSERT(s.which() < context.db.get<protocol_state_object>().num_supported_key_types, unactivated_signature_type,
+      if (s.which() == fc::crypto::mldsa87::type_index || s.which() == fc::crypto::falcon1024::type_index)
+         EOS_ASSERT(!ds.remaining(), crypto_api_exception, "Trailing bytes in PQ signature");
+
+      EOS_ASSERT(context.control.get_authorization_manager().is_key_type_activated(s.which()), unactivated_signature_type,
                  "Unactivated signature type used during recover_key");
 
       if(context.control.is_speculative_block())

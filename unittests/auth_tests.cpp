@@ -44,15 +44,37 @@ namespace {
       public_key_type     public_key;
    };
 
-   void activate_mldsa87(base_tester& chain) {
+   struct falcon1024_test_key {
+      private_key_type private_key = private_key_type::generate_falcon1024();
+      public_key_type  public_key = private_key.get_public_key();
+
+      signature_type sign(const digest_type& digest) const {
+         return private_key.sign(digest);
+      }
+   };
+
+   void activate_auth_feature(base_tester& chain, builtin_protocol_feature_t feature) {
       const auto& pfm = chain.control->get_protocol_feature_manager();
-      chain.preactivate_protocol_features({*pfm.get_builtin_digest(builtin_protocol_feature_t::webauthn_key)});
-      chain.produce_block();
-      chain.preactivate_protocol_features({*pfm.get_builtin_digest(builtin_protocol_feature_t::mldsa87_auth)});
+      const auto& digest = pfm.get_builtin_digest(feature);
+      BOOST_REQUIRE(digest);
+      chain.preactivate_protocol_features({*digest});
       chain.produce_block();
    }
 
-   signed_transaction mldsa87_updateauth(base_tester& chain, permission_name permission, const authority& auth) {
+   void activate_mldsa87(base_tester& chain) {
+      activate_auth_feature(chain, builtin_protocol_feature_t::webauthn_key);
+      activate_auth_feature(chain, builtin_protocol_feature_t::mldsa87_auth);
+   }
+
+   fc::variant permission_snapshot(base_tester& chain) {
+      fc::mutable_variant_object data;
+      auto writer = std::make_shared<variant_snapshot_writer>(data);
+      chain.control->write_snapshot(writer);
+      writer->finalize();
+      return fc::variant(data);
+   }
+
+   signed_transaction pq_updateauth(base_tester& chain, permission_name permission, const authority& auth) {
       signed_transaction trx;
       trx.actions.emplace_back(vector<permission_level>{{"alice"_n, config::active_name}},
                                updateauth{"alice"_n, permission, config::active_name, auth});
@@ -99,13 +121,14 @@ BOOST_AUTO_TEST_CASE_TEMPLATE( mldsa87_permission_rejected, TESTER, validating_t
    }
 } FC_LOG_AND_RETHROW() }
 
-BOOST_AUTO_TEST_CASE_TEMPLATE( mldsa87_authorization, TESTER, validating_testers ) { try {
-   TESTER chain( {}, nullptr, setup_policy::preactivate_feature_and_new_bios );
+template<typename Key>
+void check_pq_authorization(base_tester& chain, builtin_protocol_feature_t feature) {
    chain.create_account("alice"_n);
    chain.produce_block();
-   mldsa87_test_key key;
-   mldsa87_test_key wrong_key;
-   auto trx = mldsa87_updateauth(chain, "pqcustom"_n, authority(key.public_key));
+   Key key;
+   Key wrong_key;
+   BOOST_CHECK_THROW(chain.set_authority("alice"_n, config::active_name, authority(key.public_key)), unactivated_key_type);
+   auto trx = pq_updateauth(chain, "pqcustom"_n, authority(key.public_key));
    trx.signatures = {key.sign(trx.sig_digest(chain.get_chain_id(), {}))};
    auto cached = transaction_metadata::recover_keys(std::make_shared<packed_transaction>(trx), chain.get_chain_id(),
                                                     fc::microseconds::maximum(), transaction_metadata::trx_type::input);
@@ -118,18 +141,23 @@ BOOST_AUTO_TEST_CASE_TEMPLATE( mldsa87_authorization, TESTER, validating_testers
    BOOST_REQUIRE(trace->except);
    BOOST_CHECK_EQUAL(trace->except->code(), unactivated_signature_type::code_value);
 
-   activate_mldsa87(chain);
-   BOOST_CHECK_EQUAL(chain.control->db().template get<protocol_state_object>().num_supported_key_types, 3u);
+   activate_auth_feature(chain, feature);
+   BOOST_CHECK_EQUAL(chain.control->db().get<protocol_state_object>().num_supported_key_types, 3u);
+   const auto& limits = chain.control->get_resource_limits_manager();
+   const auto before = limits.get_account_ram_usage("alice"_n);
+   const auto& auth = chain.control->get_authorization_manager();
+   const auto old_size = auth.get_permission({"alice"_n, config::active_name}).auth.get_billable_size();
    chain.set_authority("alice"_n, config::active_name, authority(key.public_key));
+   BOOST_CHECK_EQUAL(limits.get_account_ram_usage("alice"_n) - before,
+                     static_cast<int64_t>(shared_authority(authority(key.public_key)).get_billable_size() - old_size));
    trace = chain.control->push_transaction(cached, fc::time_point::maximum(), fc::microseconds::maximum(),
                                            base_tester::DEFAULT_BILLED_CPU_TIME_US, true, 0);
    BOOST_REQUIRE(!trace->except);
    chain.produce_block();
    BOOST_CHECK(chain.chain_has_transaction(trx.id()));
 
-   const auto& auth = chain.control->get_authorization_manager();
    BOOST_CHECK(auth.get_permission({"alice"_n, "pqcustom"_n}).auth.to_authority() == authority(key.public_key));
-   auto next = mldsa87_updateauth(chain, "pqsecond"_n, authority(key.public_key));
+   auto next = pq_updateauth(chain, "pqsecond"_n, authority(key.public_key));
    BOOST_CHECK(auth.get_required_keys(next, {key.public_key, wrong_key.public_key}) == flat_set<public_key_type>{key.public_key});
    next.signatures = {wrong_key.sign(next.sig_digest(chain.get_chain_id(), {}))};
    BOOST_CHECK_THROW(chain.push_transaction(next), unsatisfied_authorization);
@@ -143,7 +171,7 @@ BOOST_AUTO_TEST_CASE_TEMPLATE( mldsa87_authorization, TESTER, validating_testers
    authority mixed(2, {{chain.get_public_key("alice"_n, "active"), 1}, {key.public_key, 1}});
    chain.set_authority("alice"_n, config::active_name, mixed, config::owner_name,
                        {{"alice"_n, config::owner_name}}, {chain.get_private_key("alice"_n, "owner")});
-   auto both = mldsa87_updateauth(chain, "mixed"_n, mixed);
+   auto both = pq_updateauth(chain, "mixed"_n, mixed);
    const auto digest = both.sig_digest(chain.get_chain_id(), {});
    both.signatures = {key.sign(digest)};
    BOOST_CHECK_THROW(chain.push_transaction(both), unsatisfied_authorization);
@@ -154,7 +182,50 @@ BOOST_AUTO_TEST_CASE_TEMPLATE( mldsa87_authorization, TESTER, validating_testers
    chain.push_transaction(both);
    chain.produce_block();
    BOOST_CHECK(chain.chain_has_transaction(both.id()));
+}
+
+BOOST_AUTO_TEST_CASE_TEMPLATE( mldsa87_authorization, TESTER, validating_testers ) { try {
+   TESTER chain( {}, nullptr, setup_policy::preactivate_feature_and_new_bios );
+   activate_auth_feature(chain, builtin_protocol_feature_t::webauthn_key);
+   check_pq_authorization<mldsa87_test_key>(chain, builtin_protocol_feature_t::mldsa87_auth);
 } FC_LOG_AND_RETHROW() }
+
+BOOST_AUTO_TEST_CASE_TEMPLATE( falcon1024_authorization, TESTER, validating_testers ) { try {
+   TESTER chain( {}, nullptr, setup_policy::preactivate_feature_and_new_bios );
+   activate_mldsa87(chain);
+   check_pq_authorization<falcon1024_test_key>(chain, builtin_protocol_feature_t::falcon1024_auth);
+} FC_LOG_AND_RETHROW() }
+
+template<typename Key>
+void check_pq_snapshot_permissions(tester& chain, const Key& key, builtin_protocol_feature_t feature) {
+   // Snapshot restoration bypasses permission creation. Reject PQ state without the feature.
+   auto& db = const_cast<chainbase::database&>(chain.control->db());
+   const auto& permission = chain.control->get_authorization_manager().get_permission({"alice"_n, config::active_name});
+   auto original = permission.auth.to_authority();
+   db.modify(permission, [&](auto& p) { p.auth = authority(key.public_key); });
+   auto invalid_state = permission_snapshot(chain);
+   BOOST_CHECK_THROW(snapshotted_tester(chain.get_config(), std::make_shared<variant_snapshot_reader>(invalid_state), 2),
+                     unactivated_key_type);
+   db.modify(permission, [&](auto& p) { p.auth = original; });
+
+   chain.produce_block();
+   if(feature == builtin_protocol_feature_t::mldsa87_auth)
+      activate_auth_feature(chain, builtin_protocol_feature_t::webauthn_key);
+   activate_auth_feature(chain, feature);
+   chain.set_authority("alice"_n, config::active_name, authority(key.public_key));
+   chain.produce_block();
+   chain.control->abort_block();
+   auto pq_state = permission_snapshot(chain);
+   snapshotted_tester restored(chain.get_config(), std::make_shared<variant_snapshot_reader>(pq_state), 3);
+   BOOST_REQUIRE(restored.control->is_builtin_activated(feature));
+   BOOST_CHECK(restored.control->get_authorization_manager().get_permission({"alice"_n, config::active_name}).auth.to_authority()
+               == authority(key.public_key));
+   auto trx = pq_updateauth(restored, "restored"_n, authority(key.public_key));
+   trx.signatures = {key.sign(trx.sig_digest(restored.get_chain_id(), {}))};
+   restored.push_transaction(trx);
+   restored.produce_block();
+   BOOST_CHECK(restored.chain_has_transaction(trx.id()));
+}
 
 BOOST_AUTO_TEST_CASE( mldsa87_snapshot_permissions ) { try {
    tester chain( setup_policy::preactivate_feature_and_new_bios );
@@ -163,14 +234,7 @@ BOOST_AUTO_TEST_CASE( mldsa87_snapshot_permissions ) { try {
    chain.control->abort_block();
    mldsa87_test_key key;
 
-   auto snapshot = [&]() {
-      fc::mutable_variant_object data;
-      auto writer = std::make_shared<variant_snapshot_writer>(data);
-      chain.control->write_snapshot(writer);
-      writer->finalize();
-      return fc::variant(data);
-   };
-   auto old_state = snapshot();
+   auto old_state = permission_snapshot(chain);
    snapshotted_tester old_restored(chain.get_config(), std::make_shared<variant_snapshot_reader>(old_state), 1);
    BOOST_CHECK(!old_restored.control->is_builtin_activated(builtin_protocol_feature_t::mldsa87_auth));
 
@@ -182,63 +246,50 @@ BOOST_AUTO_TEST_CASE( mldsa87_snapshot_permissions ) { try {
       BOOST_CHECK(restored.control->get_authorization_manager().find_permission({"snapshot"_n, config::active_name}) != nullptr);
    }
 
-   // Snapshot restoration bypasses permission creation. Reject PQ state without the feature.
-   auto& db = const_cast<chainbase::database&>(chain.control->db());
-   const auto& permission = chain.control->get_authorization_manager().get_permission({"alice"_n, config::active_name});
-   auto original = permission.auth.to_authority();
-   db.modify(permission, [&](auto& p) { p.auth = authority(key.public_key); });
-   auto invalid_state = snapshot();
-   BOOST_CHECK_THROW(snapshotted_tester(chain.get_config(), std::make_shared<variant_snapshot_reader>(invalid_state), 2),
-                     unactivated_key_type);
-   db.modify(permission, [&](auto& p) { p.auth = original; });
-
-   chain.produce_block();
-   activate_mldsa87(chain);
-   chain.set_authority("alice"_n, config::active_name, authority(key.public_key));
-   chain.produce_block();
-   chain.control->abort_block();
-   auto pq_state = snapshot();
-   snapshotted_tester restored(chain.get_config(), std::make_shared<variant_snapshot_reader>(pq_state), 3);
-   BOOST_CHECK(restored.control->get_authorization_manager().get_permission({"alice"_n, config::active_name}).auth.to_authority()
-               == authority(key.public_key));
-   auto trx = mldsa87_updateauth(restored, "restored"_n, authority(key.public_key));
-   trx.signatures = {key.sign(trx.sig_digest(restored.get_chain_id(), {}))};
-   restored.push_transaction(trx);
-   restored.produce_block();
-   BOOST_CHECK(restored.chain_has_transaction(trx.id()));
+   check_pq_snapshot_permissions(chain, key, builtin_protocol_feature_t::mldsa87_auth);
 } FC_LOG_AND_RETHROW() }
 
-BOOST_AUTO_TEST_CASE( mldsa87_transaction_memory ) { try {
-   mldsa87_test_key key;
+BOOST_AUTO_TEST_CASE( falcon1024_snapshot_permissions ) { try {
+   tester chain( setup_policy::preactivate_feature_and_new_bios );
+   chain.create_account("alice"_n);
+   chain.produce_block();
+   activate_mldsa87(chain);
+   chain.produce_block();
+   chain.control->abort_block();
+   falcon1024_test_key key;
+
+   // ML-DSA-87 activation alone must not admit a Falcon permission in a snapshot.
+   check_pq_snapshot_permissions(chain, key, builtin_protocol_feature_t::falcon1024_auth);
+} FC_LOG_AND_RETHROW() }
+
+template<typename Key>
+void check_pq_transaction_memory(const Key& key, size_t public_key_size, size_t signature_size) {
    signed_transaction trx;
    auto chain_id = chain_id_type::empty_chain_id();
    packed_transaction unsigned_trx(trx);
    trx.signatures = {key.sign(trx.sig_digest(chain_id, {}))};
    auto packed = std::make_shared<packed_transaction>(trx);
    BOOST_CHECK_EQUAL(packed->get_estimated_size() - unsigned_trx.get_estimated_size(),
-                     2 * (sizeof(signature_type) + fc::crypto::mldsa87::public_key_size + fc::crypto::mldsa87::signature_size));
+                     2 * (sizeof(signature_type) + public_key_size + signature_size));
    auto recovered = transaction_metadata::recover_keys(packed, chain_id, fc::microseconds::maximum(), transaction_metadata::trx_type::input);
    auto unrecovered = transaction_metadata::create_no_recover_keys(packed, transaction_metadata::trx_type::input);
    BOOST_CHECK_EQUAL(recovered->get_estimated_size() - unrecovered->get_estimated_size(),
-                     sizeof(public_key_type) + fc::crypto::mldsa87::public_key_size);
+                     sizeof(public_key_type) + public_key_size);
+   BOOST_CHECK_THROW(transaction_metadata::recover_keys(packed, chain_id, fc::microseconds::maximum(),
+                                                         transaction_metadata::trx_type::input, public_key_size + signature_size - 1),
+                     sig_variable_size_limit_exception);
+}
+
+BOOST_AUTO_TEST_CASE( mldsa87_transaction_memory ) { try {
+   check_pq_transaction_memory(mldsa87_test_key{}, fc::crypto::mldsa87::public_key_size, fc::crypto::mldsa87::signature_size);
 } FC_LOG_AND_RETHROW() }
 
-BOOST_AUTO_TEST_CASE( mldsa87_feature_isolation ) { try {
-   tester chain( setup_policy::preactivate_feature_and_new_bios );
-   chain.create_account("alice"_n);
-   chain.produce_block();
-   mldsa87_test_key key;
-   const auto& pfm = chain.control->get_protocol_feature_manager();
-   const auto& feature = pfm.get_builtin_digest(builtin_protocol_feature_t::mldsa87_auth);
-   BOOST_REQUIRE(feature);
-   BOOST_CHECK_THROW(chain.preactivate_protocol_features({*feature}), protocol_feature_exception);
-   activate_mldsa87(chain);
-   BOOST_REQUIRE(chain.control->is_builtin_activated(builtin_protocol_feature_t::mldsa87_auth));
-   chain.control->abort_block();
-   BOOST_CHECK(!chain.control->is_builtin_activated(builtin_protocol_feature_t::mldsa87_auth));
-   chain.produce_block();
-   BOOST_REQUIRE(chain.control->is_builtin_activated(builtin_protocol_feature_t::mldsa87_auth));
+BOOST_AUTO_TEST_CASE( falcon1024_transaction_memory ) { try {
+   check_pq_transaction_memory(falcon1024_test_key{}, fc::crypto::falcon1024::public_key_size, fc::crypto::falcon1024::signature_size);
+} FC_LOG_AND_RETHROW() }
 
+template<typename Key>
+void check_pq_intrinsics(base_tester& chain, const Key& key, bool activated) {
    auto escaped = [](const auto& value) {
       const char* hex = "0123456789abcdef";
       std::string result;
@@ -260,23 +311,79 @@ BOOST_AUTO_TEST_CASE( mldsa87_feature_isolation ) { try {
       return chain.push_transaction(trx);
    };
 
-   vector<legacy::producer_key> schedule = {{"alice"_n, key.public_key}};
-   BOOST_CHECK_THROW(chain.push_action(config::system_account_name, "setprods"_n, config::system_account_name,
-                                       fc::mutable_variant_object()("schedule", schedule)), unactivated_key_type);
-
-   for(bool assert_key : {false, true}) {
+   const auto sig = key.sign(digest_type());
+   auto install = [&](bool assert_key, const public_key_type& pub, size_t extra_sig = 0, size_t extra_key = 0) {
       const std::string intrinsic = assert_key ? "assert_recover_key" : "recover_key";
-      const std::string call = "(call $verify (i32.const 8) (i32.const 40) (i32.const 7220) (i32.const 8000) (i32.const 2593))";
+      const auto sig_size = std::to_string(fc::raw::pack_size(sig) + extra_sig);
+      const auto key_size = std::to_string(fc::raw::pack_size(pub) + extra_key);
+      const std::string call = "(call $verify (i32.const 8) (i32.const 40) (i32.const " + sig_size +
+                               ") (i32.const 8000) (i32.const " + key_size + "))";
+      const std::string verify_size = "(if (i32.ne " + call + " (i32.const " + key_size + ")) (then unreachable))";
       const std::string wast =
          "(module (import \"env\" \"" + intrinsic + "\" (func $verify (param i32 i32 i32 i32 i32)" +
          (assert_key ? "" : " (result i32)") + ")) (memory 1) "
-         "(func (export \"apply\") (param i64 i64 i64) " + (assert_key ? call : "(drop " + call + ")") + ") "
-         "(data (i32.const 40) \"" + escaped(key.sign(digest_type())) + "\") "
-         "(data (i32.const 8000) \"" + escaped(key.public_key) + "\"))";
+         "(func (export \"apply\") (param i64 i64 i64) " + (assert_key ? call : verify_size) + ") "
+         "(data (i32.const 40) \"" + escaped(sig) + "\") "
+         "(data (i32.const 8000) \"" + escaped(pub) + "\"))";
       chain.set_code("alice"_n, wast.c_str());
       chain.produce_block();
-      BOOST_CHECK_THROW(call_alice(), unactivated_signature_type);
+   };
+
+   for(bool assert_key : {false, true}) {
+      install(assert_key, key.public_key);
+      if(activated) {
+         BOOST_REQUIRE(call_alice());
+         install(assert_key, key.public_key, 1);
+         BOOST_CHECK_THROW(call_alice(), crypto_api_exception);
+      } else {
+         BOOST_CHECK_THROW(call_alice(), unactivated_signature_type);
+      }
    }
+   if(activated) {
+      install(true, key.public_key, 0, 1);
+      BOOST_CHECK_THROW(call_alice(), crypto_api_exception);
+      install(true, chain.get_public_key("alice"_n, "active"));
+      BOOST_CHECK_THROW(call_alice(), crypto_api_exception);
+   }
+}
+
+template<typename Key>
+void check_pq_feature_isolation(tester& chain, const Key& key, builtin_protocol_feature_t feature,
+                                builtin_protocol_feature_t dependency) {
+   chain.create_account("alice"_n);
+   chain.produce_block();
+   const auto& pfm = chain.control->get_protocol_feature_manager();
+   const auto& digest = pfm.get_builtin_digest(feature);
+   BOOST_REQUIRE(digest);
+   BOOST_CHECK_THROW(chain.preactivate_protocol_features({*digest}), protocol_feature_exception);
+   activate_auth_feature(chain, dependency);
+   check_pq_intrinsics(chain, key, false);
+
+   activate_auth_feature(chain, feature);
+   BOOST_REQUIRE(chain.control->is_builtin_activated(feature));
+   chain.control->abort_block();
+   BOOST_CHECK(!chain.control->is_builtin_activated(feature));
+   chain.produce_block();
+   BOOST_REQUIRE(chain.control->is_builtin_activated(feature));
+   BOOST_CHECK_EQUAL(chain.control->db().get<protocol_state_object>().num_supported_key_types, 3u);
+
+   vector<legacy::producer_key> schedule = {{"alice"_n, key.public_key}};
+   BOOST_CHECK_THROW(chain.push_action(config::system_account_name, "setprods"_n, config::system_account_name,
+                                       fc::mutable_variant_object()("schedule", schedule)), unactivated_key_type);
+   check_pq_intrinsics(chain, key, true);
+}
+
+BOOST_AUTO_TEST_CASE( mldsa87_feature_isolation ) { try {
+   tester chain( setup_policy::preactivate_feature_and_new_bios );
+   check_pq_feature_isolation(chain, mldsa87_test_key{}, builtin_protocol_feature_t::mldsa87_auth,
+                              builtin_protocol_feature_t::webauthn_key);
+} FC_LOG_AND_RETHROW() }
+
+BOOST_AUTO_TEST_CASE( falcon1024_feature_isolation ) { try {
+   tester chain( setup_policy::preactivate_feature_and_new_bios );
+   activate_auth_feature(chain, builtin_protocol_feature_t::webauthn_key);
+   check_pq_feature_isolation(chain, falcon1024_test_key{}, builtin_protocol_feature_t::falcon1024_auth,
+                              builtin_protocol_feature_t::mldsa87_auth);
 } FC_LOG_AND_RETHROW() }
 
 BOOST_AUTO_TEST_CASE_TEMPLATE( missing_sigs, TESTER, validating_testers ) { try {

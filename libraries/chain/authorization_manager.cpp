@@ -146,17 +146,23 @@ namespace eosio { namespace chain {
    bool authorization_manager::is_key_type_activated( size_t type )const {
       if( type == fc::crypto::mldsa87::type_index )
          return _control.is_builtin_activated( builtin_protocol_feature_t::mldsa87_auth );
+      if( type == fc::crypto::falcon1024::type_index )
+         return _control.is_builtin_activated( builtin_protocol_feature_t::falcon1024_auth );
       return type < _db.get<protocol_state_object>().num_supported_key_types;
    }
 
-   void authorization_manager::validate_mldsa87_permissions() const {
-      if( _control.is_builtin_activated( builtin_protocol_feature_t::mldsa87_auth ) )
+   void authorization_manager::validate_pq_permissions() const {
+      const bool mldsa87 = is_key_type_activated( fc::crypto::mldsa87::type_index );
+      const bool falcon1024 = is_key_type_activated( fc::crypto::falcon1024::type_index );
+      if( mldsa87 && falcon1024 )
          return;
 
       for( const auto& permission : _db.get_index<permission_index>() ) {
          for( const auto& key : permission.auth.keys ) {
-            EOS_ASSERT( key.key.pubkey.index() != fc::crypto::mldsa87::type_index, unactivated_key_type,
+            EOS_ASSERT( mldsa87 || key.key.pubkey.index() != fc::crypto::mldsa87::type_index, unactivated_key_type,
                         "ML-DSA-87 permission requires MLDSA87_AUTH" );
+            EOS_ASSERT( falcon1024 || key.key.pubkey.index() != fc::crypto::falcon1024::type_index, unactivated_key_type,
+                        "Falcon-1024 permission requires FALCON1024_AUTH" );
          }
       }
    }

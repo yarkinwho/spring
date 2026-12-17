@@ -36,6 +36,8 @@ size_t transaction_metadata::get_estimated_size() const {
    for( const auto& key : _recovered_pub_keys ) {
       if( key.which() == fc::crypto::mldsa87::type_index )
          key_size += fc::crypto::mldsa87::public_key_size;
+      else if( key.which() == fc::crypto::falcon1024::type_index )
+         key_size += fc::crypto::falcon1024::public_key_size;
    }
    return sizeof(*this) + key_size + packed_trx()->get_estimated_size();
 }

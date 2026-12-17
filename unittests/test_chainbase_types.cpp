@@ -87,24 +87,27 @@ BOOST_AUTO_TEST_CASE(chainbase_type_segment_alloc) {
    BOOST_REQUIRE(a2 && (chainbase::allocator<book>)(*a2) == alloc);
 }
 
-BOOST_AUTO_TEST_CASE(chainbase_mldsa87_authority) {
+template<typename SharedKey>
+void check_chainbase_pq_authority(const eosio::chain::public_key_type& key, size_t key_size, size_t billable_size) {
    using namespace eosio::chain;
-   public_key_type key{fc::crypto::mldsa87::public_key(std::vector<uint8_t>(fc::crypto::mldsa87::public_key_size, 1))};
    shared_authority original{authority(key)};
    BOOST_REQUIRE(original.to_authority() == authority(key));
    BOOST_REQUIRE(original.keys[0].key == key);
    BOOST_REQUIRE(key == original.keys[0].key);
-   BOOST_REQUIRE_EQUAL(original.get_billable_size(), 2611u);
+   BOOST_REQUIRE_EQUAL(original.get_billable_size(), billable_size);
 
    shared_authority copy(original);
    BOOST_REQUIRE(copy == original.to_authority());
-   auto changed = std::get<shared_mldsa87_key>(copy.keys[0].key.pubkey);
+   auto changed = std::get<SharedKey>(copy.keys[0].key.pubkey);
    std::string changed_bytes(changed.data.data(), changed.data.size());
    changed_bytes[0] ^= 1;
    changed.data = std::string_view(changed_bytes);
-   BOOST_REQUIRE(!(public_key_type(changed.to_public_key()) == key));
+   BOOST_REQUIRE(changed.data != std::get<SharedKey>(original.keys[0].key.pubkey).data);
    BOOST_REQUIRE(original.to_authority() == authority(key));
 
+   const auto packed_key = fc::raw::pack(key);
+   BOOST_REQUIRE_EQUAL(packed_key.size(), key_size + 1);
+   BOOST_REQUIRE_EQUAL(packed_key.front(), key.which());
    auto bytes = fc::raw::pack(original.keys[0].key);
    shared_public_key unpacked{fc::ecc::public_key_shim()};
    fc::datastream<const char*> ds(bytes.data(), bytes.size());
@@ -117,18 +120,37 @@ BOOST_AUTO_TEST_CASE(chainbase_mldsa87_authority) {
    chainbase::allocator<shared_authority> alloc(pmf.get_segment_manager());
    bip_vector<shared_authority, chainbase::allocator<shared_authority>> stored(alloc);
    stored.push_back(original);
-   const auto& data = std::get<shared_mldsa87_key>(stored.front().keys[0].key.pubkey).data;
+   const auto& data = std::get<SharedKey>(stored.front().keys[0].key.pubkey).data;
    BOOST_REQUIRE(data.get_allocator());
    BOOST_REQUIRE((chainbase::allocator<shared_authority>)(*data.get_allocator()) == alloc);
    BOOST_REQUIRE(stored.front().to_authority() == authority(key));
    shared_authority moved(std::move(stored.front()));
    stored.clear();
    BOOST_REQUIRE(moved.to_authority() == authority(key));
-   BOOST_REQUIRE(!std::get<shared_mldsa87_key>(moved.keys[0].key.pubkey).data.get_allocator());
+   BOOST_REQUIRE(!std::get<SharedKey>(moved.keys[0].key.pubkey).data.get_allocator());
 
-   shared_mldsa87_key malformed;
-   for(size_t length : {fc::crypto::mldsa87::public_key_size - 1, fc::crypto::mldsa87::public_key_size + 1}) {
+   SharedKey malformed;
+   for(size_t length : {key_size - 1, key_size + 1}) {
       malformed.data = shared_string(std::string(length, '\0'));
       BOOST_CHECK_THROW(malformed.to_public_key(), fc::assert_exception);
    }
+}
+
+BOOST_AUTO_TEST_CASE(chainbase_mldsa87_authority) {
+   using namespace eosio::chain;
+   public_key_type key{fc::crypto::mldsa87::public_key(std::vector<uint8_t>(fc::crypto::mldsa87::public_key_size, 1))};
+   check_chainbase_pq_authority<shared_mldsa87_key>(key, fc::crypto::mldsa87::public_key_size, 2611u);
+}
+
+BOOST_AUTO_TEST_CASE(chainbase_falcon1024_authority) {
+   using namespace eosio::chain;
+   const auto key = private_key_type::generate_falcon1024().get_public_key();
+   BOOST_REQUIRE_EQUAL(key.which(), fc::crypto::falcon1024::type_index);
+   check_chainbase_pq_authority<shared_falcon1024_key>(key, fc::crypto::falcon1024::public_key_size, 1812u);
+
+   auto malformed = std::get<shared_falcon1024_key>(shared_authority(authority(key)).keys[0].key.pubkey);
+   std::string bytes(malformed.data.data(), malformed.data.size());
+   bytes[0] = 0;
+   malformed.data = std::string_view(bytes);
+   BOOST_CHECK_THROW(malformed.to_public_key(), fc::assert_exception);
 }

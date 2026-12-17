@@ -1353,6 +1353,8 @@ void producer_plugin_impl::plugin_initialize(const boost::program_options::varia
                const auto& [pubkey, provider] = *v;
                EOS_ASSERT(pubkey.which() != fc::crypto::mldsa87::type_index, plugin_config_exception,
                           "ML-DSA-87 keys are not supported for block production");
+               EOS_ASSERT(pubkey.which() != fc::crypto::falcon1024::type_index, plugin_config_exception,
+                          "Falcon-1024 keys are not supported for block production");
                _signature_providers[pubkey] = provider;
             }
             const auto bls = app().get_plugin<signature_provider_plugin>().bls_public_key_for_specification(key_spec_pair);

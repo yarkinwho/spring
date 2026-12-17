@@ -182,6 +182,8 @@ inline void activate_protocol_features_set_bios_contract(appbase::scoped_app& ap
             feature_digests.push_back(*pfm.get_builtin_digest(builtin_protocol_feature_t::disable_deferred_trxs_stage_2));
             // savanna
             feature_digests.push_back(*pfm.get_builtin_digest(builtin_protocol_feature_t::savanna));
+            feature_digests.push_back(*pfm.get_builtin_digest(builtin_protocol_feature_t::mldsa87_auth));
+            feature_digests.push_back(*pfm.get_builtin_digest(builtin_protocol_feature_t::falcon1024_auth));
 
             for (const auto feature_digest : feature_digests) {
                chain_plug->chain().preactivate_feature( feature_digest, false );
