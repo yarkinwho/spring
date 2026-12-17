@@ -48,8 +48,8 @@ set( fc_sources
      src/crypto/elliptic_secp256k1.cpp
      src/crypto/elliptic_r1.cpp
      src/crypto/elliptic_webauthn.cpp
-     src/crypto/mldsa87.cpp
-     src/crypto/falcon1024.cpp
+     src/crypto/mldsa.cpp
+     src/crypto/falcon.cpp
      $<TARGET_OBJECTS:falcon>
      src/crypto/rand.cpp
      src/crypto/public_key.cpp

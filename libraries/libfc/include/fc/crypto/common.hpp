@@ -29,6 +29,17 @@ namespace fc { namespace crypto {
       return str.size() > prefix_len && str.substr(0, prefix_len).compare(prefix) == 0;
    }
 
+   constexpr const char* pq_base58_chars = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+
+   // Bound the cost of Base58 decoding for large keys and signatures.
+   inline void check_pq_base58(const std::string& text, const char* prefix, size_t max_size) {
+      if (!text.starts_with(prefix))
+         return;
+      const auto offset = const_strlen(prefix);
+      FC_ASSERT(text.size() > offset && text.size() <= offset + max_size, "Invalid Base58 length for ${prefix}", ("prefix", prefix));
+      FC_ASSERT(text.find_first_not_of(pq_base58_chars, offset) == std::string::npos, "Invalid Base58 text for ${prefix}", ("prefix", prefix));
+   }
+
    template<typename, const char * const *, int, typename ...>
    struct base58_str_parser_impl;
 

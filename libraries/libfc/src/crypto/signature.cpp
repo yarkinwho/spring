@@ -5,42 +5,29 @@
 namespace fc { namespace crypto {
    static_assert(fc::get_index<signature::storage_type, mldsa87::signature>() == mldsa87::type_index);
    static_assert(fc::get_index<signature::storage_type, falcon1024::signature>() == falcon1024::type_index);
+   static_assert(fc::get_index<signature::storage_type, mldsa65::signature>() == mldsa65::type_index);
+   static_assert(fc::get_index<signature::storage_type, falcon512::signature>() == falcon512::type_index);
    static_assert(std::size(config::signature_prefix) == std::variant_size_v<signature::storage_type>);
 
    struct hash_visitor : public fc::visitor<size_t> {
       template<typename SigType>
       size_t operator()(const SigType& sig) const {
-         static_assert(sizeof(sig._data.data) == 65, "sig size is expected to be 65");
-         //signatures are two bignums: r & s. Just add up least significant digits of the two
-         return *(size_t*)&sig._data.data[32-sizeof(size_t)] + *(size_t*)&sig._data.data[64-sizeof(size_t)];
-      }
-
-      size_t operator()(const webauthn::signature& sig) const {
-         return sig.get_hash();
-      }
-
-      size_t operator()(const falcon1024::signature& sig) const {
-         return sig.get_hash();
-      }
-
-      size_t operator()(const mldsa87::signature& sig) const {
-         return sig.get_hash();
+         if constexpr (requires { sig.get_hash(); }) {
+            return sig.get_hash();
+         } else {
+            static_assert(sizeof(sig._data.data) == 65, "sig size is expected to be 65");
+            // Signatures are two bignums: r & s. Just add up least significant digits of the two.
+            return *(size_t*)&sig._data.data[32-sizeof(size_t)] + *(size_t*)&sig._data.data[64-sizeof(size_t)];
+         }
       }
    };
 
    static signature::storage_type sig_parse_base58(const std::string& base58str)
    { try {
-      if(prefix_matches(mldsa87::signature_prefix, base58str)) {
-         constexpr auto prefix_size = const_strlen(mldsa87::signature_prefix);
-         FC_ASSERT(base58str.size() <= prefix_size + mldsa87::signature_base58_size, "ML-DSA-87 signature text too long");
-         FC_ASSERT(base58str.find_first_not_of(mldsa87::base58_chars, prefix_size) == std::string::npos,
-                   "Invalid ML-DSA-87 signature text");
-      } else if(prefix_matches(falcon1024::signature_prefix, base58str)) {
-         constexpr auto prefix_size = const_strlen(falcon1024::signature_prefix);
-         FC_ASSERT(base58str.size() <= prefix_size + falcon1024::signature_base58_size, "Falcon-1024 signature text too long");
-         FC_ASSERT(base58str.find_first_not_of(falcon1024::base58_chars, prefix_size) == std::string::npos,
-                   "Invalid Falcon-1024 signature text");
-      }
+      check_pq_base58(base58str, mldsa87::signature_prefix, mldsa87::signature_base58_size);
+      check_pq_base58(base58str, falcon1024::signature_prefix, falcon1024::signature_base58_size);
+      check_pq_base58(base58str, mldsa65::signature_prefix, mldsa65::signature_base58_size);
+      check_pq_base58(base58str, falcon512::signature_prefix, falcon512::signature_base58_size);
 
       constexpr auto prefix = config::signature_base_prefix;
 
@@ -54,8 +41,7 @@ namespace fc { namespace crypto {
       FC_ASSERT(!data_str.empty(), "Signature has no data: ${str}", ("str", base58str));
       return base58_str_parser<signature::storage_type, config::signature_prefix>::apply(data_str);
    } FC_RETHROW_EXCEPTIONS( warn, "error parsing signature",
-                           ("str", prefix_matches(mldsa87::signature_prefix, base58str) ? mldsa87::signature_prefix :
-                                   prefix_matches(falcon1024::signature_prefix, base58str) ? falcon1024::signature_prefix : base58str) ) }
+                           ("str", base58str.substr(0, 128)) ) }
 
    signature::signature(const std::string& base58str)
       :_storage(sig_parse_base58(base58str))
@@ -65,23 +51,11 @@ namespace fc { namespace crypto {
       return _storage.index();
    }
 
-   template<class... Ts> struct overloaded : Ts... { using Ts::operator()...; };
-   template<class... Ts> overloaded(Ts...) -> overloaded<Ts...>;
-
    size_t signature::variable_size() const {
-      return std::visit(overloaded {
-         [&](const auto& k1r1) {
-            return static_cast<size_t>(0);
-         },
-         [&](const webauthn::signature& wa) {
-            return static_cast<size_t>(wa.variable_size());
-         },
-         [&](const falcon1024::signature& pq) {
-            return pq.variable_size();
-         },
-         [&](const mldsa87::signature& pq) {
-            return pq.variable_size();
-         }
+      return std::visit([](const auto& sig) -> size_t {
+         if constexpr (requires { sig.variable_size(); })
+            return sig.variable_size();
+         return 0;
       }, _storage);
    }
 

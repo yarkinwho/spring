@@ -10,6 +10,8 @@ namespace fc { namespace crypto {
 
    static_assert(fc::get_index<private_key::storage_type, mldsa87::private_key>() == mldsa87::private_key_type_index);
    static_assert(fc::get_index<private_key::storage_type, falcon1024::private_key>() == falcon1024::private_key_type_index);
+   static_assert(fc::get_index<private_key::storage_type, mldsa65::private_key>() == mldsa65::private_key_type_index);
+   static_assert(fc::get_index<private_key::storage_type, falcon512::private_key>() == falcon512::private_key_type_index);
    static_assert(std::size(config::private_key_prefix) == std::variant_size_v<private_key::storage_type>);
 
    struct public_key_visitor : visitor<public_key::storage_type> {
@@ -54,18 +56,12 @@ namespace fc { namespace crypto {
       template<typename KeyType>
       sha512 operator()(const KeyType& key) const
       {
-         using PublicKeyType = typename KeyType::public_key_type;
-         return key.generate_shared_secret(std::template get<PublicKeyType>(_pub_storage));
-      }
-
-      sha512 operator()(const falcon1024::private_key&) const
-      {
-         FC_THROW_EXCEPTION(assert_exception, "Falcon-1024 does not support shared secrets");
-      }
-
-      sha512 operator()(const mldsa87::private_key&) const
-      {
-         FC_THROW_EXCEPTION(assert_exception, "ML-DSA-87 does not support shared secrets");
+         if constexpr (requires { typename KeyType::public_key_type; }) {
+            using PublicKeyType = typename KeyType::public_key_type;
+            return key.generate_shared_secret(std::template get<PublicKeyType>(_pub_storage));
+         } else {
+            FC_THROW_EXCEPTION(assert_exception, "Post-quantum signatures do not support shared secrets");
+         }
       }
 
       const public_key::storage_type&  _pub_storage;
@@ -73,8 +69,7 @@ namespace fc { namespace crypto {
 
    sha512 private_key::generate_shared_secret( const public_key& pub ) const
    {
-      FC_ASSERT(pub.which() != falcon1024::type_index, "Falcon-1024 does not support shared secrets");
-      FC_ASSERT(pub.which() != mldsa87::type_index, "ML-DSA-87 does not support shared secrets");
+      FC_ASSERT(pub.which() == 0 || pub.which() == 1, "Shared secrets require a K1 or R1 public key");
       return std::visit(generate_shared_secret_visitor(pub._storage), _storage);
    }
 
@@ -114,7 +109,7 @@ namespace fc { namespace crypto {
       const auto offset = const_strlen(prefix);
       FC_ASSERT(text.size() > offset && text.size() <= offset + (key_size + sizeof(uint32_t)) * 138 / 100 + 1,
                 "Invalid private key length");
-      FC_ASSERT(text.find_first_not_of(mldsa87::base58_chars, offset) == string::npos, "Invalid private key text");
+      FC_ASSERT(text.find_first_not_of(pq_base58_chars, offset) == string::npos, "Invalid private key text");
       auto data_str = text.substr(offset);
       auto clear_text = fc::make_scoped_exit([&]() { OPENSSL_cleanse(data_str.data(), data_str.size()); });
       auto bin = fc::from_base58(data_str);
@@ -135,6 +130,12 @@ namespace fc { namespace crypto {
       if(base58str.starts_with(falcon1024::private_key_prefix))
          return parse_pq_private_key<falcon1024::private_key>(base58str, falcon1024::private_key_prefix,
                                                              falcon1024::type_prefix, falcon1024::private_key_size);
+      if(base58str.starts_with(mldsa65::private_key_prefix))
+         return parse_pq_private_key<mldsa65::private_key>(base58str, mldsa65::private_key_prefix,
+                                                           mldsa65::type_prefix, mldsa65::private_key_seed_size);
+      if(base58str.starts_with(falcon512::private_key_prefix))
+         return parse_pq_private_key<falcon512::private_key>(base58str, falcon512::private_key_prefix,
+                                                            falcon512::type_prefix, falcon512::private_key_size);
 
       const auto pivot = base58str.find('_');
 
@@ -188,6 +189,12 @@ namespace fc { namespace crypto {
       if (which == falcon1024::private_key_type_index)
          return pq_private_key_to_string(std::get<falcon1024::private_key>(_storage), falcon1024::private_key_prefix,
                                          falcon1024::type_prefix, yield);
+      if (which == mldsa65::private_key_type_index)
+         return pq_private_key_to_string(std::get<mldsa65::private_key>(_storage), mldsa65::private_key_prefix,
+                                         mldsa65::type_prefix, yield);
+      if (which == falcon512::private_key_type_index)
+         return pq_private_key_to_string(std::get<falcon512::private_key>(_storage), falcon512::private_key_prefix,
+                                         falcon512::type_prefix, yield);
 
       auto data_str = std::visit(base58str_visitor<storage_type, config::private_key_prefix>(yield), _storage);
       return std::string(config::private_key_base_prefix) + "_" + data_str;

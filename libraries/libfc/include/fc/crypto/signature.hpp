@@ -4,6 +4,8 @@
 #include <fc/crypto/elliptic_r1.hpp>
 #include <fc/crypto/elliptic_webauthn.hpp>
 #include <fc/crypto/falcon1024.hpp>
+#include <fc/crypto/falcon512.hpp>
+#include <fc/crypto/mldsa65.hpp>
 #include <fc/crypto/mldsa87.hpp>
 #include <fc/reflect/reflect.hpp>
 #include <fc/reflect/variant.hpp>
@@ -16,25 +18,30 @@ namespace fc { namespace crypto {
          "R1",
          "WA",
          mldsa87::type_prefix,
-         falcon1024::type_prefix
+         falcon1024::type_prefix,
+         mldsa65::type_prefix,
+         falcon512::type_prefix
       };
    };
 
    class signature
    {
       public:
-         using storage_type = std::variant<ecc::signature_shim, r1::signature_shim, webauthn::signature, mldsa87::signature, falcon1024::signature>;
+         using storage_type = std::variant<ecc::signature_shim, r1::signature_shim, webauthn::signature,
+                                           mldsa87::signature, falcon1024::signature, mldsa65::signature, falcon512::signature>;
 
          signature() = default;
          signature( signature&& ) = default;
          signature( const signature& ) = default;
          signature& operator= (const signature& ) = default;
 
-         explicit signature( mldsa87::signature s )
+         template<typename Params>
+         explicit signature( mldsa::signature<Params> s )
          :_storage(std::move(s))
          {}
 
-         explicit signature( falcon1024::signature s )
+         template<typename Params>
+         explicit signature( falcon::signature<Params> s )
          :_storage(std::move(s))
          {}
 

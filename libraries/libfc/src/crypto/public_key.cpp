@@ -1,11 +1,14 @@
 #include <fc/crypto/public_key.hpp>
 #include <fc/crypto/common.hpp>
+#include <fc/crypto/sha512.hpp>
 #include <fc/exception/exception.hpp>
 
 namespace fc { namespace crypto {
 
    static_assert(fc::get_index<public_key::storage_type, mldsa87::public_key>() == mldsa87::type_index);
    static_assert(fc::get_index<public_key::storage_type, falcon1024::public_key>() == falcon1024::type_index);
+   static_assert(fc::get_index<public_key::storage_type, mldsa65::public_key>() == mldsa65::type_index);
+   static_assert(fc::get_index<public_key::storage_type, falcon512::public_key>() == falcon512::type_index);
    static_assert(std::size(config::public_key_prefix) == std::variant_size_v<public_key::storage_type>);
 
    struct recovery_visitor : fc::visitor<public_key::storage_type> {
@@ -32,19 +35,83 @@ namespace fc { namespace crypto {
       return _storage.index();
    }
 
+   key_hash default_key_hash(size_t type) {
+      switch (type) {
+         case mldsa87::type_index:
+         case falcon1024::type_index:
+            return key_hash::sha512;
+         case mldsa65::type_index:
+         case falcon512::type_index:
+            return key_hash::sha256;
+      }
+      FC_ASSERT(false, "Key type does not support account key IDs");
+   }
+
+   bool is_key_hash_allowed(size_t type, key_hash hash) {
+      return is_pq_key(type) && default_key_hash(type) == hash;
+   }
+
+   bool public_key::is_key_id() const {
+      return which() != key_type();
+   }
+
+   size_t public_key::key_type() const {
+      return std::visit([&](const auto& key) -> size_t {
+         if constexpr (requires { key.algorithm; })
+            return key.algorithm;
+         return which();
+      }, _storage);
+   }
+
+   key_hash public_key::id_hash() const {
+      return std::visit([](const auto& key) -> key_hash {
+         if constexpr (requires { key.digest; key.algorithm; })
+            return key.hash;
+         FC_ASSERT(false, "Expected an account key ID");
+      }, _storage);
+   }
+
+   public_key public_key::to_key_id() const {
+      return to_key_id(default_key_hash(which()));
+   }
+
+   template<typename Hash, typename Key>
+   static std::vector<uint8_t> hash_public_key(uint8_t type, key_hash hash, const Key& key) {
+      constexpr char domain[] = "Antelope-KeyID-v1";
+      typename Hash::encoder encoder;
+      encoder.write(domain, sizeof(domain) - 1);
+      encoder.put(static_cast<char>(type));
+      encoder.put(static_cast<char>(hash));
+      fc::raw::pack(encoder, key);
+      auto digest = encoder.result();
+      return {digest.data(), digest.data() + digest.data_size()};
+   }
+
+   public_key public_key::to_key_id(key_hash hash) const {
+      FC_ASSERT(is_pq_key(which()) && valid(), "Expected a complete PQ public key");
+      return std::visit([hash]<typename Key>(const Key& key) -> public_key {
+         constexpr size_t type = fc::get_index<storage_type, Key>();
+         if constexpr (is_pq_key(type)) {
+            switch (hash) {
+               case key_hash::sha256:
+                  return public_key(key_id<type>{hash, hash_public_key<sha256>(type, hash, key)});
+               case key_hash::sha512:
+                  return public_key(key_id<type>{hash, hash_public_key<sha512>(type, hash, key)});
+            }
+         }
+         FC_ASSERT(false, "Invalid account key ID parameters");
+      }, _storage);
+   }
+
    static public_key::storage_type parse_base58(const std::string& base58str)
    {
-      if(prefix_matches(mldsa87::public_key_prefix, base58str)) {
-         constexpr auto prefix_size = const_strlen(mldsa87::public_key_prefix);
-         FC_ASSERT(base58str.size() <= prefix_size + mldsa87::public_key_base58_size, "ML-DSA-87 public key text too long");
-         FC_ASSERT(base58str.find_first_not_of(mldsa87::base58_chars, prefix_size) == std::string::npos,
-                   "Invalid ML-DSA-87 public key text");
-      } else if(prefix_matches(falcon1024::public_key_prefix, base58str)) {
-         constexpr auto prefix_size = const_strlen(falcon1024::public_key_prefix);
-         FC_ASSERT(base58str.size() <= prefix_size + falcon1024::public_key_base58_size, "Falcon-1024 public key text too long");
-         FC_ASSERT(base58str.find_first_not_of(falcon1024::base58_chars, prefix_size) == std::string::npos,
-                   "Invalid Falcon-1024 public key text");
-      }
+      check_pq_base58(base58str, mldsa87::public_key_prefix, mldsa87::public_key_base58_size);
+      check_pq_base58(base58str, falcon1024::public_key_prefix, falcon1024::public_key_base58_size);
+      check_pq_base58(base58str, mldsa65::public_key_prefix, mldsa65::public_key_base58_size);
+      check_pq_base58(base58str, falcon512::public_key_prefix, falcon512::public_key_base58_size);
+
+      for (const char* prefix : {"PUB_MLDSA87ID_", "PUB_FALCON1024ID_", "PUB_MLDSA65ID_", "PUB_FALCON512ID_"})
+         check_pq_base58(base58str, prefix, (1 + 64 + sizeof(uint32_t)) * 138 / 100 + 1);
 
       constexpr auto legacy_prefix = config::public_key_legacy_prefix;
       if(prefix_matches(legacy_prefix, base58str) && base58str.find('_') == std::string::npos ) {

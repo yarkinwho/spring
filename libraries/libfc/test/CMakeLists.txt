@@ -9,6 +9,7 @@ add_executable( test_fc
         crypto/test_mldsa_private.cpp
         crypto/test_mldsa_types.cpp
         crypto/test_modular_arithmetic.cpp
+        crypto/test_pq_transactions.cpp
         crypto/test_webauthn.cpp
         io/test_cfile.cpp
         io/test_json.cpp
