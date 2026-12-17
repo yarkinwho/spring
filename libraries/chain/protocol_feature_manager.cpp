@@ -439,6 +439,129 @@ producer keys or finalizer policies.
 */
             {builtin_protocol_feature_t::mldsa65_auth}
          } )
+         (  builtin_protocol_feature_t::mldsa87_finality, builtin_protocol_feature_spec{
+            "MLDSA87_FINALITY",
+            fc::variant("870d787cc773cfda3f6ba444d6e6faca8070db6b3c6adffe82e832e3ee152ed1").as<digest_type>(),
+            // SHA256 hash of the raw message below within the comment delimiters (exclude newline after /*) (do not modify message below).
+/*
+Builtin protocol feature: MLDSA87_FINALITY
+Depends on: SAVANNA, MLDSA87_AUTH
+
+Enables homogeneous ML-DSA-87 finalizer policies with at most 128 members in proper
+Savanna blocks. set_finalizers format 1 uses the existing ABI fields with 2592-byte
+public keys. BLS format 0 and its historical encodings remain unchanged.
+Versioned finalizer keys and votes use varuint32(0), varuint32(1), followed by a
+fixed 2592-byte public key or 4627-byte raw signature. Versioned QC proofs use
+varuint32(0), varuint32(1), a bounded varuint32 signature count, and fixed raw
+signatures ordered by the union of the disjoint strong and weak policy bitsets.
+Active and pending policies must both meet their existing quorum requirements.
+Pure ML-DSA-87 votes sign chain_id || finality_digest for strong votes, or
+chain_id || finality_digest || ASCII(WEAK) for weak votes, with the context
+Antelope-MLDSA87-Finality-v1, without a trailing NUL.
+Adds verify_mldsa87_finalizer_key for a 4627-byte possession proof over
+SHA256(chain_id || account_uint64_le || public_key), with the distinct context
+Antelope-MLDSA87-Finalizer-PoP-v1, without a trailing NUL.
+Does not enable ML-DSA-87 producer signatures or retire BLS finality.
+*/
+            {builtin_protocol_feature_t::savanna, builtin_protocol_feature_t::mldsa87_auth}
+         } )
+         (  builtin_protocol_feature_t::mldsa87_block_signatures, builtin_protocol_feature_spec{
+            "MLDSA87_BLOCK_SIGNATURES",
+            fc::variant("b3df00ee019cd7b817032c93c9f07b18596083c24ebc191f17e321d79ba312c4").as<digest_type>(),
+            // SHA256 hash of the raw message below within the comment delimiters (exclude newline after /*) (do not modify message below).
+/*
+Builtin protocol feature: MLDSA87_BLOCK_SIGNATURES
+Depends on: SAVANNA, MLDSA87_AUTH
+
+Enables ML-DSA-87 producer authorities and main or additional block signatures
+in proper Savanna blocks, independently of MLDSA87_FINALITY.
+Pure ML-DSA-87 signs SHA256(chain_id || block_id) with the context
+Antelope-MLDSA87-Block-v1, without a trailing NUL. The signature payload contains
+the 2592-byte public key and the 4627-byte raw signature under FC signature tag 3.
+The existing producer authority threshold, key uniqueness and schedule transition
+rules remain in effect. Transaction and other signing contexts are not accepted.
+Does not retire existing producer signature algorithms.
+*/
+            {builtin_protocol_feature_t::savanna, builtin_protocol_feature_t::mldsa87_auth}
+         } )
+         (  builtin_protocol_feature_t::falcon1024_finality, builtin_protocol_feature_spec{
+            "FALCON1024_FINALITY",
+            fc::variant("6625a704066540a06b60284155cf7c03f355b5572c217d7f552c8793f9795113").as<digest_type>(),
+            // SHA256 hash of the raw message below within the comment delimiters (exclude newline after /*) (do not modify message below).
+/*
+Builtin protocol feature: FALCON1024_FINALITY
+Depends on: SAVANNA
+
+Enables homogeneous Falcon-1024 finalizer policies with at most 128 members in
+proper Savanna blocks. set_finalizers format 2 uses the existing ABI fields with
+1793-byte public keys. All signatures use Falcon-1024 padded encoding (20211101).
+Versioned finalizer keys and votes use varuint32(0), varuint32(2), followed by
+a 1793-byte public key or a 1280-byte signature. Versioned QC proofs use
+varuint32(0), varuint32(2), a bounded varuint32 signature count, and 1280-byte
+signatures ordered by the union of the disjoint strong and weak policy bitsets.
+Active and pending policies may use different algorithms and must each reach
+their own quorum. A single policy cannot mix finalizer algorithms.
+Strong votes sign ASCII(Antelope-Falcon1024-Finality-v1) || chain_id ||
+finality_digest. Weak votes append ASCII(WEAK) to the strong vote message.
+Adds verify_falcon1024_finalizer_key for a 1280-byte possession proof over
+ASCII(Antelope-Falcon1024-Finalizer-PoP-v1) ||
+SHA256(chain_id || account_uint64_le || public_key). ASCII strings omit the
+trailing NUL. This feature does not enable Falcon account or producer keys.
+*/
+            {builtin_protocol_feature_t::savanna}
+         } )
+         (  builtin_protocol_feature_t::mldsa65_finality, builtin_protocol_feature_spec{
+            "MLDSA65_FINALITY",
+            fc::variant("675173e75f3d779de2b7d1c9650c4e6f323fadced6c31b2b1703ec913afab8bb").as<digest_type>(),
+            // SHA256 hash of the raw message below within the comment delimiters (exclude newline after /*) (do not modify message below).
+/*
+Builtin protocol feature: MLDSA65_FINALITY
+Depends on: SAVANNA
+
+Enables homogeneous ML-DSA-65 finalizer policies with at most 128 members in proper
+Savanna blocks. set_finalizers format 3 uses the existing ABI fields with 1952-byte
+public keys. BLS format 0 and its historical encodings remain unchanged.
+Versioned finalizer keys and votes use varuint32(0), varuint32(3), followed by a
+fixed 1952-byte public key or 3309-byte raw signature. Versioned QC proofs use
+varuint32(0), varuint32(3), a bounded varuint32 signature count, and fixed raw
+signatures ordered by the union of the disjoint strong and weak policy bitsets.
+Active and pending policies must both meet their existing quorum requirements.
+Pure ML-DSA-65 votes sign chain_id || finality_digest for strong votes, or
+chain_id || finality_digest || ASCII(WEAK) for weak votes, with the context
+Antelope-MLDSA65-Finality-v1, without a trailing NUL.
+Adds verify_mldsa65_finalizer_key for a 3309-byte possession proof over
+SHA256(chain_id || account_uint64_le || public_key), with the distinct context
+Antelope-MLDSA65-Finalizer-PoP-v1, without a trailing NUL.
+Does not enable ML-DSA-65 account or producer keys or retire BLS finality.
+*/
+            {builtin_protocol_feature_t::savanna}
+         } )
+         (  builtin_protocol_feature_t::falcon512_finality, builtin_protocol_feature_spec{
+            "FALCON512_FINALITY",
+            fc::variant("ade7a114f206edb56bd3259c29b6cf09772f3fd219c4c46c8bc7332aebd1e675").as<digest_type>(),
+            // SHA256 hash of the raw message below within the comment delimiters (exclude newline after /*) (do not modify message below).
+/*
+Builtin protocol feature: FALCON512_FINALITY
+Depends on: SAVANNA
+
+Enables homogeneous Falcon-512 finalizer policies with at most 128 members in
+proper Savanna blocks. set_finalizers format 4 uses the existing ABI fields with
+897-byte public keys. All signatures use Falcon-512 padded encoding (20211101).
+Versioned finalizer keys and votes use varuint32(0), varuint32(4), followed by
+an 897-byte public key or a 666-byte signature. Versioned QC proofs use
+varuint32(0), varuint32(4), a bounded varuint32 signature count, and 666-byte
+signatures ordered by the union of the disjoint strong and weak policy bitsets.
+Active and pending policies may use different algorithms and must each reach
+their own quorum. A single policy cannot mix finalizer algorithms.
+Strong votes sign ASCII(Antelope-Falcon512-Finality-v1) || chain_id ||
+finality_digest. Weak votes append ASCII(WEAK) to the strong vote message.
+Adds verify_falcon512_finalizer_key for a 666-byte possession proof over
+ASCII(Antelope-Falcon512-Finalizer-PoP-v1) ||
+SHA256(chain_id || account_uint64_le || public_key). ASCII strings omit the
+trailing NUL. This feature does not enable Falcon account or producer keys.
+*/
+            {builtin_protocol_feature_t::savanna}
+         } )
    ;
 
 

@@ -270,7 +270,8 @@ std::string read_file(const fs::path& path) {
 }
 
 BOOST_AUTO_TEST_CASE( finalizer_safety_file_versioning ) try {
-   auto current_version = my_finalizers_t::current_safety_file_version;
+   // BLS-only safety files retain the version 1 encoding.
+   auto current_version = my_finalizers_t::safety_file_version_1;
 
    // run this unittest with the option `-- --save-fsi-ref` to save ref file for the current version.
    // -----------------------------------------------------------------------------------------------
@@ -304,8 +305,7 @@ BOOST_AUTO_TEST_CASE( finalizer_safety_file_versioning ) try {
       auto ref_path = mk_versioned_fsi_file_path(i);
       auto copy_path = tempdir.path() / ref_path.filename();
       fs::copy_file(ref_path, copy_path, fs::copy_options::none);
-
-      sleep_for_n_file_clock_periods(2);
+      fs::last_write_time(copy_path, fs::file_time_type::clock::now() - std::chrono::hours(1));
 
       // first load the reference file in the old format, and then save it in the new version format
       // -------------------------------------------------------------------------------------------
@@ -327,7 +327,8 @@ BOOST_AUTO_TEST_CASE( finalizer_safety_file_versioning ) try {
 // Verify that we have not changed the fsi file serialiization
 // ------------------------------------------------------------
 BOOST_AUTO_TEST_CASE( finalizer_safety_file_serialization_unchanged ) try {
-   auto current_version = my_finalizers_t::current_safety_file_version;
+   // BLS-only safety files retain the version 1 encoding.
+   auto current_version = my_finalizers_t::safety_file_version_1;
    auto ref_path = mk_versioned_fsi_file_path(current_version);  // the saved file for current_version
 
    fc::temp_directory tempdir;
@@ -348,7 +349,8 @@ BOOST_AUTO_TEST_CASE( finalizer_safety_file_serialization_io ) try {
 
    fs::path tmp_path = cfg.finalizers_dir / config::safety_filename;
 
-   auto current_version = my_finalizers_t::current_safety_file_version;
+   // BLS-only safety files retain the version 1 encoding.
+   auto current_version = my_finalizers_t::safety_file_version_1;
    fs::path ref_path = mk_versioned_fsi_file_path(current_version);  // the saved file for current_version
 
    tester t( tempdir, true );

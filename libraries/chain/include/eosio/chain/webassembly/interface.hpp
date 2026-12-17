@@ -368,6 +368,46 @@ namespace webassembly {
          int32_t recover_key(legacy_ptr<const fc::sha256> digest, legacy_span<const char> sig, legacy_span<char> pub) const;
 
          /**
+          * Verifies an ML-DSA-87 finalizer proof bound to this chain, account and public key.
+          *
+          * @param account - account registering the key.
+          * @param public_key - raw ML-DSA-87 public key.
+          * @param proof - raw ML-DSA-87 proof of possession.
+          * @return 1 for a valid proof, 0 for an invalid proof or encoding.
+         */
+         int32_t verify_mldsa87_finalizer_key(uint64_t account, span<const char> public_key, span<const char> proof) const;
+
+         /**
+          * Verifies a Falcon-1024 finalizer proof bound to this chain, account and public key.
+          *
+          * @param account - account registering the key.
+          * @param public_key - raw Falcon-1024 public key.
+          * @param proof - padded Falcon-1024 proof of possession.
+          * @return 1 for a valid proof, 0 for an invalid proof or encoding.
+         */
+         int32_t verify_falcon1024_finalizer_key(uint64_t account, span<const char> public_key, span<const char> proof) const;
+
+         /**
+          * Verifies a ML-DSA-65 finalizer proof bound to this chain, account and public key.
+          *
+          * @param account - account registering the key.
+          * @param public_key - raw ML-DSA-65 public key.
+          * @param proof - raw ML-DSA-65 proof of possession.
+          * @return 1 for a valid proof, 0 for an invalid proof or encoding.
+         */
+         int32_t verify_mldsa65_finalizer_key(uint64_t account, span<const char> public_key, span<const char> proof) const;
+
+         /**
+          * Verifies a Falcon-512 finalizer proof bound to this chain, account and public key.
+          *
+          * @param account - account registering the key.
+          * @param public_key - raw Falcon-512 public key.
+          * @param proof - padded Falcon-512 proof of possession.
+          * @return 1 for a valid proof, 0 for an invalid proof or encoding.
+         */
+         int32_t verify_falcon512_finalizer_key(uint64_t account, span<const char> public_key, span<const char> proof) const;
+
+         /**
           * Tests if the sha256 hash generated from data matches the provided digest.
           *
           * @ingroup crypto

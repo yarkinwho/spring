@@ -149,12 +149,12 @@ public:
    finality_data_t get_finality_data();
 
    // connection_id only for logging
-   aggregate_vote_result_t aggregate_vote(uint32_t connection_id, const vote_message& vote); // aggregate vote into aggregating_qc
-   vote_status_t has_voted(const bls_public_key& key) const;
+   aggregate_vote_result_t aggregate_vote(uint32_t connection_id, const vote_message& vote, const digest_type& chain_id = {}); // aggregate vote into aggregating_qc
+   vote_status_t has_voted(const finalizer_public_key& key) const;
 
-   void verify_qc_signatures(const qc_t& qc) const; // validate qc signatures (slow)
+   void verify_qc_signatures(const qc_t& qc, const digest_type& chain_id = {}) const; // validate qc signatures (slow)
    void verify_qc_basic(const qc_t& qc) const;      // do basic checks on provided qc, excluding signature verification
-   void verify_qc(const qc_t& qc) const;            // full qc verification incl. signatures
+   void verify_qc(const qc_t& qc, const digest_type& chain_id = {}) const; // full qc verification incl. signatures
 
    using bhs_t  = block_header_state;
    using bhsp_t = block_header_state_ptr;
@@ -164,7 +164,8 @@ public:
    block_state(block_state&&) = default;
 
    block_state(const block_header_state& prev, signed_block_ptr b, const protocol_feature_set& pfs,
-               const validator_t& validator, bool skip_validate_signee);
+               const validator_t& validator, bool skip_validate_signee,
+               const chain_id_type& chain_id = chain_id_type::empty_chain_id());
 
    block_state(const block_header_state&                bhs,
                deque<transaction_metadata_ptr>&&        trx_metas,
@@ -173,7 +174,8 @@ public:
                const std::optional<qc_t>&               qc,
                const signer_callback_type&              signer,
                const block_signing_authority&           valid_block_signing_authority,
-               const digest_type&                       action_mroot);
+               const digest_type&                       action_mroot,
+               const chain_id_type&                     chain_id = chain_id_type::empty_chain_id());
 
    static std::shared_ptr<block_state> create_if_genesis_block(const block_state_legacy& bsp);
 

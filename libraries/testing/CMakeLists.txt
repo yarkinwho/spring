@@ -42,6 +42,11 @@ target_include_directories(eosio_testing_contracts INTERFACE ${CMAKE_CURRENT_BIN
 
 if( EOSIO_COMPILE_TEST_CONTRACTS )
    add_dependencies( eosio_testing_contracts testing_contracts_project)
+else()
+   # INCBIN embeds the BIOS at assembly time, outside the compiler's header dependencies.
+   set_property( SOURCE ${CMAKE_CURRENT_BINARY_DIR}/contracts.cpp APPEND PROPERTY OBJECT_DEPENDS
+                 ${CMAKE_CURRENT_BINARY_DIR}/contracts/eosio.bios/eosio.bios.wasm
+                 ${CMAKE_CURRENT_BINARY_DIR}/contracts/eosio.bios/eosio.bios.abi )
 endif()
 
 configure_file(contracts.cpp.in contracts.cpp ESCAPE_QUOTES)

@@ -2,6 +2,7 @@
 #include <boost/algorithm/string/predicate.hpp>
 #include <eosio/testing/tester.hpp>
 #include <eosio/chain/block_log.hpp>
+#include <eosio/chain/block_signature.hpp>
 #include <eosio/chain/wast_to_wasm.hpp>
 #include <eosio/chain/eosio_contract.hpp>
 #include <eosio/chain/generated_transaction_object.hpp>
@@ -577,7 +578,7 @@ namespace eosio::testing {
          std::vector<signature_type> result;
          result.reserve(signing_keys.size());
          for (const auto& k: signing_keys)
-             result.emplace_back(k.sign(d));
+             result.emplace_back(sign_block_digest(k, d, control->get_chain_id()));
 
          return result;
       } );
@@ -1482,9 +1483,15 @@ namespace eosio::testing {
          // deferred trxs need to be exercised to make sure existing behaviors are
          // maintained. Excluding DISABLE_DEFERRED_TRXS_STAGE_1 and DISABLE_DEFERRED_TRXS_STAGE_2
          // from full protocol feature list such that existing tests can run.
+         // Features that depend on Savanna must also remain inactive.
          if(   f == builtin_protocol_feature_t::disable_deferred_trxs_stage_1
             || f == builtin_protocol_feature_t::disable_deferred_trxs_stage_2
-            || f == builtin_protocol_feature_t::savanna ) { // savanna depends on disable_deferred_trxs_stage_1 & 2
+            || f == builtin_protocol_feature_t::savanna
+            || f == builtin_protocol_feature_t::mldsa87_finality
+            || f == builtin_protocol_feature_t::falcon1024_finality
+            || f == builtin_protocol_feature_t::mldsa65_finality
+            || f == builtin_protocol_feature_t::falcon512_finality
+            || f == builtin_protocol_feature_t::mldsa87_block_signatures ) {
             continue;
          }
 

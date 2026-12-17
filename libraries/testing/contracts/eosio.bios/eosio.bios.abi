@@ -171,6 +171,20 @@
             ]
         },
         {
+            "name": "delpqkey",
+            "base": "",
+            "fields": [
+                {
+                    "name": "account",
+                    "type": "name"
+                },
+                {
+                    "name": "key_id",
+                    "type": "uint64"
+                }
+            ]
+        },
+        {
             "name": "finalizer_authority",
             "base": "",
             "fields": [
@@ -307,6 +321,28 @@
             ]
         },
         {
+            "name": "pq_key",
+            "base": "",
+            "fields": [
+                {
+                    "name": "id",
+                    "type": "uint64"
+                },
+                {
+                    "name": "account",
+                    "type": "name"
+                },
+                {
+                    "name": "key_id",
+                    "type": "uint64"
+                },
+                {
+                    "name": "public_key",
+                    "type": "bytes"
+                }
+            ]
+        },
+        {
             "name": "producer_authority",
             "base": "",
             "fields": [
@@ -317,6 +353,46 @@
                 {
                     "name": "authority",
                     "type": "block_signing_authority"
+                }
+            ]
+        },
+        {
+            "name": "registered_finalizer",
+            "base": "",
+            "fields": [
+                {
+                    "name": "account",
+                    "type": "name"
+                },
+                {
+                    "name": "key_id",
+                    "type": "uint64"
+                },
+                {
+                    "name": "weight",
+                    "type": "uint64"
+                }
+            ]
+        },
+        {
+            "name": "regpqkey",
+            "base": "",
+            "fields": [
+                {
+                    "name": "account",
+                    "type": "name"
+                },
+                {
+                    "name": "key_id",
+                    "type": "uint64"
+                },
+                {
+                    "name": "public_key",
+                    "type": "bytes"
+                },
+                {
+                    "name": "proof",
+                    "type": "bytes"
                 }
             ]
         },
@@ -419,6 +495,20 @@
             ]
         },
         {
+            "name": "setpqfin",
+            "base": "",
+            "fields": [
+                {
+                    "name": "threshold",
+                    "type": "uint64"
+                },
+                {
+                    "name": "finalizers",
+                    "type": "registered_finalizer[]"
+                }
+            ]
+        },
+        {
             "name": "setpriv",
             "base": "",
             "fields": [
@@ -514,6 +604,11 @@
             "ricardian_contract": ""
         },
         {
+            "name": "delpqkey",
+            "type": "delpqkey",
+            "ricardian_contract": ""
+        },
+        {
             "name": "linkauth",
             "type": "linkauth",
             "ricardian_contract": ""
@@ -526,6 +621,11 @@
         {
             "name": "onerror",
             "type": "onerror",
+            "ricardian_contract": ""
+        },
+        {
+            "name": "regpqkey",
+            "type": "regpqkey",
             "ricardian_contract": ""
         },
         {
@@ -564,6 +664,11 @@
             "ricardian_contract": ""
         },
         {
+            "name": "setpqfin",
+            "type": "setpqfin",
+            "ricardian_contract": ""
+        },
+        {
             "name": "setpriv",
             "type": "setpriv",
             "ricardian_contract": ""
@@ -588,6 +693,13 @@
         {
             "name": "abihash",
             "type": "abi_hash",
+            "index_type": "i64",
+            "key_names": [],
+            "key_types": []
+        },
+        {
+            "name": "pqkeys",
+            "type": "pq_key",
             "index_type": "i64",
             "key_names": [],
             "key_types": []

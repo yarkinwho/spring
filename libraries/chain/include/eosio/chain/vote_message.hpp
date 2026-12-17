@@ -1,8 +1,7 @@
 #pragma once
 
 #include <eosio/chain/types.hpp>
-#include <fc/crypto/bls_public_key.hpp>
-#include <fc/crypto/bls_signature.hpp>
+#include <eosio/chain/finalizer_keys.hpp>
 
 
 namespace eosio::chain {
@@ -15,8 +14,8 @@ namespace eosio::chain {
    struct vote_message {
       block_id_type       block_id;
       bool                strong{false};
-      bls_public_key      finalizer_key;
-      bls_signature       sig;
+      finalizer_public_key finalizer_key;
+      finalizer_signature  sig;
 
       auto operator<=>(const vote_message&) const = default;
       bool operator==(const vote_message&) const = default;

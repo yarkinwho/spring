@@ -51,6 +51,14 @@ namespace eosio::chain {
                      ("id", id)
          );
 
+         if (const auto* ext = std::get_if<quorum_certificate_extension>(&iter->second)) {
+            const auto& qc = ext->qc;
+            if (qc.active_policy_sig.sig.is_pq() || (qc.pending_policy_sig && qc.pending_policy_sig->sig.is_pq())) {
+               // A versioned proof must consume the extension exactly, including its signature count.
+               EOS_ASSERT(fc::raw::pack(*ext) == e.second, invalid_block_extension, "Non-canonical PQ quorum certificate");
+            }
+         }
+
          if( match->enforce_unique ) {
             EOS_ASSERT( i == 0 || id > id_type_lower_bound, invalid_block_header_extension,
                         "Block extension with id type ${id} is not allowed to repeat",

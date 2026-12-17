@@ -2,6 +2,7 @@
 
 #include <eosio/chain/finality_core.hpp>
 #include <eosio/chain/finalizer_policy.hpp>
+#include <eosio/chain/finalizer_proof.hpp>
 #include <eosio/chain/vote_message.hpp>
 #include <eosio/chain/block_timestamp.hpp>
 #include <eosio/chain/thread_utils.hpp>
@@ -35,6 +36,14 @@ namespace eosio::chain {
       return res;
    }
 
+   inline std::vector<uint8_t> create_pq_finality_message(const digest_type& chain_id, std::span<const uint8_t> digest) {
+      EOS_ASSERT(!chain_id.empty(), invalid_qc_signature, "PQ finality requires a chain ID");
+      const auto chain_bytes = chain_id.to_uint8_span();
+      std::vector<uint8_t> message(chain_bytes.begin(), chain_bytes.end());
+      message.insert(message.end(), digest.begin(), digest.end());
+      return message;
+   }
+
    struct finalizer_policies_t {
       digest_type          finality_digest;
       finalizer_policy_ptr active_finalizer_policy;  // Never null
@@ -65,13 +74,14 @@ namespace eosio::chain {
    struct qc_sig_t {
       std::optional<vote_bitset_t> strong_votes;
       std::optional<vote_bitset_t> weak_votes;
-      bls_aggregate_signature      sig;
+      finalizer_proof              sig;
 
       bool is_weak()   const { return !!weak_votes; }
       bool is_strong() const { return !weak_votes; }
 
       // called from net threads
-      void verify_signatures(const finalizer_policy_ptr& fin_policy, const digest_type& strong_digest, const weak_digest_t& weak_digest) const;
+      void verify_signatures(const finalizer_policy_ptr& fin_policy, const digest_type& strong_digest, const weak_digest_t& weak_digest,
+                             const digest_type& chain_id = {}) const;
 
       // called from net threads
       void verify_weights(const finalizer_policy_ptr& fin_policy) const;
@@ -98,7 +108,7 @@ namespace eosio::chain {
          return { .block_num = block_num, .is_strong_qc = is_strong() };
       }
 
-      void verify_signatures(const finalizer_policies_t& policies) const; // validate qc signatures
+      void verify_signatures(const finalizer_policies_t& policies, const digest_type& chain_id = {}) const; // validate qc signatures
       void verify_basic(const finalizer_policies_t& policies) const;      // do basic checks on provided qc, excluding signature verification
    };
 
@@ -137,7 +147,7 @@ namespace eosio::chain {
          };
 
          vote_bitset_t                  bitset;
-         bls_aggregate_signature        sig;
+         finalizer_proof               sig;
          std::vector<bit_processed>     processed; // avoid locking mutex for bitset duplicate check
 
          void reflector_init();
@@ -149,7 +159,7 @@ namespace eosio::chain {
          // thread safe
          bool has_voted(size_t index) const;
 
-         void add_vote(size_t index, const bls_signature& sig);
+         void add_vote(size_t index, const finalizer_signature& sig);
 
          template<class CB>
          void visit_bitset(const CB& cb) const {
@@ -173,7 +183,7 @@ namespace eosio::chain {
                              block_num_type block_num,
                              bool strong,
                              size_t index,
-                             const bls_signature& sig,
+                             const finalizer_signature& sig,
                              uint64_t weight);
 
       bool has_voted(size_t index) const;
@@ -208,9 +218,9 @@ namespace eosio::chain {
       // called with mutex held
       vote_result_t check_duplicate(size_t index);
       // called by add_vote, already protected by mutex
-      vote_result_t add_strong_vote(size_t index, const bls_signature& sig, uint64_t weight);
+      vote_result_t add_strong_vote(size_t index, const finalizer_signature& sig, uint64_t weight);
       // called by add_vote, already protected by mutex
-      vote_result_t add_weak_vote(size_t index, const bls_signature& sig, uint64_t weight);
+      vote_result_t add_weak_vote(size_t index, const finalizer_signature& sig, uint64_t weight);
 
       bool is_quorum_met_no_lock() const;
       qc_sig_t extract_qc_sig_from_aggregating() const;
@@ -267,8 +277,9 @@ namespace eosio::chain {
 
       bool received_qc_is_strong() const;
       aggregate_vote_result_t aggregate_vote(uint32_t connection_id, const vote_message& vote,
-                                             const block_id_type& block_id, std::span<const uint8_t> finalizer_digest);
-      vote_status_t has_voted(const bls_public_key& key) const;
+                                             const block_id_type& block_id, std::span<const uint8_t> finalizer_digest,
+                                             const digest_type& chain_id = {});
+      vote_status_t has_voted(const finalizer_public_key& key) const;
       bool is_quorum_met() const;
 
    private:

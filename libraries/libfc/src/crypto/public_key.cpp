@@ -31,6 +31,13 @@ namespace fc { namespace crypto {
    {
    }
 
+   public_key public_key::recover_with_context( const signature& c, const sha256& digest,
+                                                std::span<const uint8_t> context )
+   {
+      FC_ASSERT(c.which() == mldsa87::type_index, "Signature contexts require ML-DSA-87");
+      return public_key(std::get<mldsa87::signature>(c._storage).recover_with_context(digest, context));
+   }
+
    size_t public_key::which() const {
       return _storage.index();
    }

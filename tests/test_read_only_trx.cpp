@@ -20,6 +20,7 @@
 
 #include <fc/scoped_exit.hpp>
 #include <chrono>
+#include <set>
 
 
 namespace {
@@ -80,6 +81,39 @@ BOOST_AUTO_TEST_CASE(not_check_configs_if_no_read_only_threads) {
    std::vector<const char*> specific_args = { "--max-transaction-time", "10", "--read-only-write-window-time-us", "50000", "--read-only-read-window-time-us", "20000" }; // 20000 not greater than --max-transaction-time (10ms) + 10000us (minimum margin)
    test_configs_common(specific_args, app_init_status::succeeded);
 }
+
+BOOST_AUTO_TEST_CASE(supported_protocol_features) try {
+   fc::temp_directory temp;
+   appbase::scoped_app app;
+   auto temp_dir_str = temp.path().string();
+   std::vector<const char*> argv = {
+      "test", "--data-dir", temp_dir_str.c_str(), "--config-dir", temp_dir_str.c_str(),
+      "--chain-state-db-size-mb=64", "--chain-state-db-guard-size-mb=8",
+      "--chain-threads=1", "--vote-threads=1"
+   };
+   BOOST_REQUIRE(app->initialize<producer_plugin>(argv.size(), (char**)&argv[0]));
+   app->startup();
+   auto cleanup = fc::make_scoped_exit([&]() {
+      app->quit();
+      app->exec();
+   });
+
+   const auto& pfs = app->find_plugin<chain_plugin>()->chain().get_protocol_feature_manager().get_protocol_feature_set();
+   const auto supported = app->find_plugin<producer_plugin>()->get_supported_protocol_features({});
+   BOOST_CHECK_EQUAL(supported.size(), pfs.size());
+
+   std::set<digest_type> seen;
+   for (const auto& feature : supported) {
+      const auto digest = feature["feature_digest"].as<digest_type>();
+      BOOST_REQUIRE(pfs.find(digest) != pfs.end());
+      for (const auto& dependency : pfs.get_protocol_feature(digest).dependencies)
+         BOOST_CHECK(seen.contains(dependency));
+      BOOST_CHECK(seen.insert(digest).second);
+   }
+   for (const auto& feature : pfs)
+      BOOST_CHECK(seen.contains(feature.feature_digest));
+
+} FC_LOG_AND_RETHROW()
 
 void test_trxs_common(std::vector<const char*>& specific_args) {
    try {

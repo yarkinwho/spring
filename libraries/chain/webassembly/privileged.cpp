@@ -1,5 +1,6 @@
 #include <eosio/chain/account_object.hpp>
 #include <eosio/chain/webassembly/interface.hpp>
+#include <eosio/chain/webassembly/finalizer.hpp>
 #include <eosio/chain/global_property_object.hpp>
 #include <eosio/chain/protocol_state_object.hpp>
 #include <eosio/chain/transaction_context.hpp>
@@ -51,16 +52,18 @@ namespace eosio { namespace chain { namespace webassembly {
       );
 
       const size_t num_supported_key_types = context.db.get<protocol_state_object>().num_supported_key_types;
+      const bool mldsa87_enabled = context.control.is_builtin_activated(builtin_protocol_feature_t::mldsa87_block_signatures);
 
       // check that producers are unique
       std::set<account_name> unique_producers;
       for (const auto& p: producers) {
          EOS_ASSERT( context.is_account(p.producer_name), wasm_execution_error, "producer schedule includes a nonexisting account" );
-         std::visit([&p, num_supported_key_types, validate_keys](const auto& a) {
+         std::visit([&p, num_supported_key_types, mldsa87_enabled, validate_keys](const auto& a) {
             uint32_t sum_weights = 0;
             std::set<public_key_type> unique_keys;
             for (const auto& kw: a.keys ) {
-               EOS_ASSERT( kw.key.which() < num_supported_key_types, unactivated_key_type,
+               EOS_ASSERT( kw.key.which() == fc::crypto::mldsa87::type_index ? mldsa87_enabled :
+                           kw.key.which() < num_supported_key_types, unactivated_key_type,
                            "Unactivated key type used in proposed producer schedule");
 
                if( validate_keys ) {
@@ -155,7 +158,7 @@ namespace eosio { namespace chain { namespace webassembly {
    struct finalizer_authority {
       std::string              description;
       uint64_t                 weight = 0; // weight that this finalizer's vote has for meeting fthreshold
-      std::vector<uint8_t>     public_key; // Affine little endian non-montgomery g1, cdt/abi_serializer has issues with std::array, size 96
+      std::vector<uint8_t>     public_key; // Raw public key in the encoding selected by the policy format
    };
    struct finalizer_policy {
       uint64_t                          threshold = 0;
@@ -165,13 +168,45 @@ namespace eosio { namespace chain { namespace webassembly {
    void interface::set_finalizers(uint64_t packed_finalizer_format, span<const char> packed_finalizer_policy) {
       EOS_ASSERT(!context.trx_context.is_read_only(), wasm_execution_error,
                  "set_finalizers not allowed in a readonly transaction");
-      if (packed_finalizer_format != 0) {
+      if (packed_finalizer_format > static_cast<uint64_t>(finalizer_algorithm::falcon512)) {
          EOS_THROW(wasm_execution_error, "Finalizer policy is in an unknown format!");
+      }
+      const bool pq = packed_finalizer_format != 0;
+      const auto algorithm = static_cast<finalizer_algorithm>(packed_finalizer_format);
+      if (pq) {
+         EOS_ASSERT(context.control.is_builtin_activated(pq_finality_feature(algorithm)),
+                    wasm_execution_error, "PQ finality algorithm is not activated");
       }
 
       fc::datastream<const char*> ds( packed_finalizer_policy.data(), packed_finalizer_policy.size() );
       finalizer_policy abi_finpol;
-      fc::raw::unpack(ds, abi_finpol);
+      if (pq) {
+         EOS_ASSERT(context.control.head().header().is_proper_svnn_block(), wasm_execution_error,
+                    "PQ finalizer policies require Savanna consensus");
+         const size_t key_size = pq_public_key_size(algorithm);
+         fc::raw::unpack(ds, abi_finpol.threshold);
+         fc::unsigned_int count;
+         fc::raw::unpack(ds, count);
+         EOS_ASSERT(count.value <= config::max_pq_finalizers, wasm_execution_error, "Too many PQ finalizers");
+         abi_finpol.finalizers.reserve(count.value);
+         for (uint32_t i = 0; i < count.value; ++i) {
+            finalizer_authority f;
+            fc::unsigned_int size;
+            fc::raw::unpack(ds, size);
+            EOS_ASSERT(size.value <= config::max_finalizer_description_size, wasm_execution_error, "Finalizer description is too long");
+            f.description.resize(size.value);
+            ds.read(f.description.data(), size.value);
+            fc::raw::unpack(ds, f.weight);
+            fc::raw::unpack(ds, size);
+            EOS_ASSERT(size.value == key_size, wasm_execution_error, "Invalid public key length for finalizer policy format");
+            f.public_key.resize(size.value);
+            ds.read(reinterpret_cast<char*>(f.public_key.data()), size.value);
+            abi_finpol.finalizers.push_back(std::move(f));
+         }
+         EOS_ASSERT(ds.remaining() == 0, wasm_execution_error, "Trailing bytes in PQ finalizer policy");
+      } else {
+         fc::raw::unpack(ds, abi_finpol);
+      }
 
       std::vector<finalizer_authority>& finalizers = abi_finpol.finalizers;
 
@@ -179,7 +214,7 @@ namespace eosio { namespace chain { namespace webassembly {
                   "Finalizer policy exceeds the maximum finalizer count for this chain" );
       EOS_ASSERT( finalizers.size() > 0, wasm_execution_error, "Finalizers cannot be empty" );
 
-      std::set<fc::crypto::blslib::bls_public_key> unique_finalizer_keys;
+      std::set<finalizer_public_key> unique_finalizer_keys;
 
       uint64_t weight_sum = 0;
 
@@ -191,8 +226,13 @@ namespace eosio { namespace chain { namespace webassembly {
          EOS_ASSERT(std::numeric_limits<uint64_t>::max() - weight_sum >= f.weight, wasm_execution_error,
                     "sum of weights causes uint64_t overflow");
          weight_sum += f.weight;
-         EOS_ASSERT(f.public_key.size() == 96, wasm_execution_error, "Invalid bls public key length");
-         fc::crypto::blslib::bls_public_key pk(std::span<const uint8_t,96>(f.public_key.data(), 96));
+         finalizer_public_key pk;
+         if (pq) {
+            pk = finalizer_public_key(algorithm, std::move(f.public_key));
+         } else {
+            EOS_ASSERT(f.public_key.size() == 96, wasm_execution_error, "Invalid bls public key length");
+            pk = fc::crypto::blslib::bls_public_key(std::span<const uint8_t,96>(f.public_key.data(), 96));
+         }
          EOS_ASSERT( unique_finalizer_keys.insert(pk).second, wasm_execution_error,
                      "Duplicate public key: ${pk}", ("pk", pk.to_string()) );
          finpol.finalizers.push_back(chain::finalizer_authority{.description = std::move(f.description),

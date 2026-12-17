@@ -4,7 +4,12 @@
 #include <eosio/chain/block_header.hpp>
 
 
+namespace eosio::chain { struct block_header_state; }
+
 namespace eosio::chain::detail {
+
+   void validate_restored_policies(const block_header_state& state,
+                                   const std::function<bool(builtin_protocol_feature_t)>& enabled);
 
    inline bool is_builtin_activated(const protocol_feature_activation_set_ptr& pfa,
                                     const protocol_feature_set& pfs,

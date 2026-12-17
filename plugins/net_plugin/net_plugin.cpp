@@ -234,7 +234,7 @@ namespace eosio {
       bool have_txn( const transaction_id_type& tid ) const;
       void expire_txns();
 
-      void bcast_vote_msg( uint32_t exclude_peer, send_buffer_type msg );
+      void bcast_vote_msg( uint32_t exclude_peer, send_buffer_type msg, bool pq );
    };
 
    /**
@@ -605,9 +605,10 @@ namespace eosio {
    constexpr uint16_t proto_block_range = 8;               // include block range in notice_message
    constexpr uint16_t proto_savanna = 9;                   // savanna, adds vote_message
    constexpr uint16_t proto_block_nack = 10;               // adds block_nack_message & block_notice_message
+   constexpr uint16_t proto_pq_finality = 11;              // versioned PQ finalizer votes and QC proofs
 #pragma GCC diagnostic pop
 
-   constexpr uint16_t net_version_max = proto_block_nack;
+   constexpr uint16_t net_version_max = proto_pq_finality;
 
    /**
     * Index by start_block_num
@@ -2819,11 +2820,12 @@ namespace eosio {
       } );
    }
 
-   void dispatch_manager::bcast_vote_msg( uint32_t exclude_peer, send_buffer_type msg ) {
-      my_impl->connections.for_each_block_connection( [exclude_peer, msg{std::move(msg)}]( auto& cp ) {
+   void dispatch_manager::bcast_vote_msg( uint32_t exclude_peer, send_buffer_type msg, bool pq ) {
+      my_impl->connections.for_each_block_connection( [exclude_peer, msg{std::move(msg)}, pq]( auto& cp ) {
          if( !cp->current() ) return true;
          if( cp->connection_id == exclude_peer ) return true;
          if (cp->protocol_version < proto_savanna) return true;
+         if (pq && cp->protocol_version < proto_pq_finality) return true;
          boost::asio::post(cp->strand, [cp, msg]() {
             if (vote_logger.is_enabled(fc::log_level::debug))
                peer_dlog(cp, "sending vote msg");
@@ -3266,18 +3268,27 @@ namespace eosio {
 
    // called from connection strand
    bool connection::process_next_vote_message(uint32_t message_length) {
+      EOS_ASSERT(message_length <= 32 + 1 + 1 + 4 + fc::crypto::mldsa87::public_key_size + fc::crypto::mldsa87::signature_size,
+                 plugin_exception, "Finalizer vote message exceeds the maximum size");
       if( !my_impl->p2p_accept_votes ) {
          peer_dlog( this, "p2p_accept_votes=false - dropping vote" );
          pending_message_buffer.advance_read_ptr( message_length );
          return true;
       }
 
-      auto ds = pending_message_buffer.create_datastream();
+      std::vector<char> message(message_length);
+      pending_message_buffer.read(message.data(), message.size());
+      fc::datastream<const char*> ds(message.data(), message.size());
       unsigned_int which{};
       fc::raw::unpack( ds, which );
       assert(to_msg_type_t(which) == msg_type_t::vote_message); // verified by caller
       vote_message_ptr ptr = std::make_shared<vote_message>();
       fc::raw::unpack( ds, *ptr );
+      EOS_ASSERT(ptr->finalizer_key.algorithm() == ptr->sig.algorithm(), plugin_exception,
+                 "Finalizer vote key and signature algorithms do not match");
+      EOS_ASSERT(!ptr->finalizer_key.is_pq() || protocol_version >= proto_pq_finality, plugin_exception,
+                 "Peer has not negotiated PQ finality support");
+      EOS_ASSERT(ds.remaining() == 0, plugin_exception, "Trailing bytes in finalizer vote message");
 
       handle_message( ptr );
       return true;
@@ -4164,7 +4175,7 @@ namespace eosio {
             buffer_factory buff_factory;
             auto send_buffer = buff_factory.get_send_buffer( *msg );
 
-            my_impl->dispatcher.bcast_vote_msg( exclude_peer, std::move(send_buffer) );
+            my_impl->dispatcher.bcast_vote_msg( exclude_peer, std::move(send_buffer), msg->finalizer_key.is_pq() );
       });
    }
 

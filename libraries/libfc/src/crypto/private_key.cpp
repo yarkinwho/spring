@@ -48,6 +48,20 @@ namespace fc { namespace crypto {
       return signature(std::visit(sign_visitor(digest, require_canonical), _storage));
    }
 
+   signature private_key::sign_with_context( const sha256& digest, std::span<const uint8_t> context ) const
+   {
+      FC_ASSERT(std::holds_alternative<mldsa87::private_key>(_storage), "Signature contexts require ML-DSA-87");
+      return signature(std::get<mldsa87::private_key>(_storage).sign_with_context(digest, context));
+   }
+
+   std::vector<uint8_t> private_key::sign_raw( std::span<const uint8_t> message, std::span<const uint8_t> context ) const
+   {
+      if (const auto* key = std::get_if<mldsa65::private_key>(&_storage))
+         return key->sign_raw(message, context);
+      FC_ASSERT(std::holds_alternative<mldsa87::private_key>(_storage), "Raw signatures require ML-DSA");
+      return std::get<mldsa87::private_key>(_storage).sign_raw(message, context);
+   }
+
    struct generate_shared_secret_visitor : visitor<sha512> {
       generate_shared_secret_visitor( const public_key::storage_type& pub_storage )
       :_pub_storage(pub_storage)

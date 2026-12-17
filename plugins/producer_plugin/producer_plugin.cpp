@@ -2,6 +2,8 @@
 #include <eosio/producer_plugin/block_timing_util.hpp>
 #include <eosio/producer_plugin/production_pause_vote_tracker.hpp>
 #include <eosio/chain/plugin_interface.hpp>
+#include <eosio/chain/block_signature.hpp>
+#include <eosio/chain/finalizer_keys.hpp>
 #include <eosio/chain/global_property_object.hpp>
 #include <eosio/chain/generated_transaction_object.hpp>
 #include <eosio/chain/snapshot.hpp>
@@ -17,6 +19,7 @@
 #include <fc/log/logger_config.hpp>
 #include <fc/scoped_exit.hpp>
 #include <fc/time.hpp>
+#include <openssl/mem.h>
 
 #include <boost/asio.hpp>
 #include <boost/date_time/posix_time/posix_time.hpp>
@@ -1272,6 +1275,8 @@ void producer_plugin::set_program_options(
                {default_priv_key.get_public_key().to_string({}) + "=KEY:" + default_priv_key.to_string({})},
                 default_priv_key.get_public_key().to_string({}) + "=KEY:" + default_priv_key.to_string({})),
                app().get_plugin<signature_provider_plugin>().signature_provider_help_text())
+         ("finalizer-key", boost::program_options::value<vector<string>>()->composing()->multitoken(),
+          "Finalizer signer in the form <BLS-or-PQ-public-key>=KEY:<private-key> (may specify multiple times)")
          ("greylist-account", boost::program_options::value<vector<string>>()->composing()->multitoken(),
           "account that can not access to extended CPU/NET virtual resources")
          ("greylist-limit", boost::program_options::value<uint32_t>()->default_value(1000),
@@ -1348,11 +1353,24 @@ void producer_plugin_impl::plugin_initialize(const boost::program_options::varia
       const std::vector<std::string> key_spec_pairs = options["signature-provider"].as<std::vector<std::string>>();
       for (const auto& key_spec_pair : key_spec_pairs) {
          try {
+            const auto [public_key, provider_type, provider_data] = signature_provider_plugin::parse_signature_provider_spec(key_spec_pair);
+            if (public_key.starts_with("PUB_MLDSA87_")) {
+               EOS_ASSERT(provider_type == "KEY", plugin_config_exception,
+                          "ML-DSA-87 block signing supports only KEY providers");
+               const public_key_type pubkey(public_key);
+               const private_key_type privkey(provider_data);
+               EOS_ASSERT(privkey.get_public_key() == pubkey, plugin_config_exception,
+                          "Private key does not match the ML-DSA-87 producer public key");
+               _signature_providers[pubkey] = [privkey, chain_id = chain.get_chain_id()](const digest_type& digest) {
+                  return sign_block_digest(privkey, digest, chain_id);
+               };
+               continue;
+            }
             const auto v = app().get_plugin<signature_provider_plugin>().signature_provider_for_specification(key_spec_pair);
             if (v) {
                const auto& [pubkey, provider] = *v;
-               EOS_ASSERT(!fc::crypto::is_pq_key(pubkey.key_type()), plugin_config_exception,
-                          "PQ keys are not supported for block production");
+               EOS_ASSERT(pubkey.which() <= fc::crypto::mldsa87::type_index, plugin_config_exception,
+                          "Unsupported block signing key type");
                _signature_providers[pubkey] = provider;
             }
             const auto bls = app().get_plugin<signature_provider_plugin>().bls_public_key_for_specification(key_spec_pair);
@@ -1364,11 +1382,32 @@ void producer_plugin_impl::plugin_initialize(const boost::program_options::varia
             elog("Error with Secure Enclave signature provider: ${e}", ("e", e.top_message()));
             throw;
          } catch (fc::exception& e) {
+            if (key_spec_pair.starts_with("PUB_FALCON") || key_spec_pair.starts_with("PUB_MLDSA65") ||
+                key_spec_pair.starts_with("PUB_MLDSA87ID_"))
+               EOS_THROW(plugin_config_exception, "Unsupported block signing key type");
+            if (key_spec_pair.starts_with("PUB_MLDSA87_"))
+               EOS_THROW(plugin_config_exception, "Invalid ML-DSA-87 producer signature-provider configuration");
             elog("Malformed signature provider: ${e}", ("e", e));
             throw;
          } catch (...) {
             elog("Malformed signature provider");
             throw;
+         }
+      }
+   }
+
+   if (options.count("finalizer-key")) {
+      for (const auto& specification : options["finalizer-key"].as<std::vector<std::string>>()) {
+         try {
+            const auto [public_key, provider_type, provider_data] = signature_provider_plugin::parse_signature_provider_spec(specification);
+            EOS_ASSERT(provider_type == "KEY", plugin_config_exception, "Finalizers support only KEY providers");
+            const finalizer_public_key pubkey(public_key);
+            const finalizer_private_key privkey(provider_data);
+            EOS_ASSERT(privkey.get_public_key() == pubkey, plugin_config_exception,
+                       "Private key does not match the finalizer public key");
+            _finalizer_keys[pubkey.to_string()] = privkey.to_string();
+         } catch (const fc::exception&) {
+            EOS_THROW(plugin_config_exception, "Invalid finalizer-key configuration");
          }
       }
    }
@@ -1576,7 +1615,14 @@ void producer_plugin_impl::plugin_startup() {
       EOS_ASSERT(!is_configured_producer() || chain_plug->accept_transactions(), plugin_config_exception,
                  "node cannot have any producer-name configured because no block production is possible with no [api|p2p]-accepted-transactions");
 
-      chain.set_node_finalizer_keys(_finalizer_keys);
+      {
+         auto cleanup = fc::make_scoped_exit([this]() {
+            for (auto& [pub, priv] : _finalizer_keys)
+               OPENSSL_cleanse(priv.data(), priv.size());
+            _finalizer_keys.clear();
+         });
+         chain.set_node_finalizer_keys(_finalizer_keys);
+      }
 
       _accepted_block_connection.emplace(chain.accepted_block().connect([this](const block_signal_params& t) {
          const auto& [ block, id ] = t;
@@ -1884,7 +1930,8 @@ fc::variants producer_plugin::get_supported_protocol_features(const get_supporte
          }
       }
 
-      res.first->second = true;
+      // Dependency insertion can invalidate iterators into the flat_map.
+      visited_protocol_features.at(pf.feature_digest) = true;
       results.emplace_back(pf.to_variant(true));
       return true;
    };
@@ -2990,6 +3037,12 @@ void producer_plugin_impl::produce_block() {
    relevant_providers.reserve(_signature_providers.size());
 
    producer_authority::for_each_key(auth, [&](const public_key_type& key) {
+      EOS_ASSERT(key.which() <= fc::crypto::mldsa87::type_index, unactivated_key_type,
+                 "Unsupported block signing algorithm");
+      EOS_ASSERT(key.which() != fc::crypto::mldsa87::type_index ||
+                 (chain.head().block()->is_proper_svnn_block() &&
+                  chain.is_builtin_activated(builtin_protocol_feature_t::mldsa87_block_signatures)),
+                 unactivated_key_type, "ML-DSA-87 producer keys require MLDSA87_BLOCK_SIGNATURES in Savanna");
       const auto& iter = _signature_providers.find(key);
       if (iter != _signature_providers.end()) {
          relevant_providers.emplace_back(iter->second);

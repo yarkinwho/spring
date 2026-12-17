@@ -127,20 +127,15 @@ bool finalizer::maybe_update_fsi(const block_state_ptr& bsp) {
 }
 
 // ----------------------------------------------------------------------------------------
-vote_message_ptr finalizer::maybe_vote(const bls_public_key& pub_key,
+vote_message_ptr finalizer::maybe_vote(const finalizer_public_key& pub_key,
                                        const block_state_ptr& bsp,
-                                       const digest_type& digest) {
+                                       const digest_type& digest, const digest_type& chain_id) {
    finalizer::vote_decision decision = decide_vote(bsp).decision;
    if (decision == vote_decision::strong_vote || decision == vote_decision::weak_vote) {
       try {
-         bls_signature sig;
-         if (decision == vote_decision::weak_vote) {
-            // if voting weak, the digest to sign should be a hash of the concatenation of the finalizer_digest
-            // and the string "WEAK"
-            sig =  priv_key.sign(create_weak_digest(digest));
-         } else {
-            sig =  priv_key.sign({(uint8_t*)digest.data(), (uint8_t*)digest.data() + digest.data_size()});
-         }
+         const auto weak_digest = create_weak_digest(digest);
+         const auto message = decision == vote_decision::weak_vote ? std::span<const uint8_t>(weak_digest) : digest.to_uint8_span();
+         const auto sig = pub_key.is_pq() ? priv_key.sign(create_pq_finality_message(chain_id, message)) : priv_key.sign(message);
          return std::make_shared<vote_message>(bsp->id(), decision == vote_decision::strong_vote, pub_key, sig);
       } FC_LOG_AND_DROP() // bls_signature can throw if invalid signature
    }
@@ -148,7 +143,7 @@ vote_message_ptr finalizer::maybe_vote(const bls_public_key& pub_key,
 }
 
 // ----------------------------------------------------------------------------------------
-inline bool has_voted_strong(const std::vector<finalizer_authority>& finalizers, const qc_sig_t& qc, const bls_public_key& key) {
+inline bool has_voted_strong(const std::vector<finalizer_authority>& finalizers, const qc_sig_t& qc, const finalizer_public_key& key) {
    assert(qc.is_strong());
    auto it = std::ranges::find_if(finalizers, [&](const auto& fin) { return fin.public_key == key; });
    if (it != finalizers.end()) {
@@ -239,7 +234,13 @@ bool my_finalizers_t::save_finalizer_safety_info() const {
       if (inactive_safety_info_written_pos == 0) {
          persist_file.seekp(0);
          fc::raw::pack(persist_file, fsi_t::magic);
-         fc::raw::pack(persist_file, current_safety_file_version);
+         const bool has_pq = std::ranges::any_of(finalizers, [](const auto& f) { return f.first.is_pq(); }) ||
+                             std::ranges::any_of(inactive_safety_info, [](const auto& f) { return f.first.is_pq(); });
+         fc::raw::pack(persist_file, has_pq ? safety_file_version_2 : safety_file_version_1);
+         if (has_pq) {
+            EOS_ASSERT(!chain_id.empty(), finalizer_safety_exception, "PQ finalizer safety state requires a chain ID");
+            fc::raw::pack(persist_file, chain_id);
+         }
          uint64_t size = finalizers.size() + inactive_safety_info.size();
          fc::raw::pack(persist_file, size);
 
@@ -293,15 +294,17 @@ void my_finalizers_t::load_finalizer_safety_info_v0(fsi_map& res) {
    }
 }
 
-void my_finalizers_t::load_finalizer_safety_info_v1(fsi_map& res) {
+void my_finalizers_t::load_finalizer_safety_info_v1(fsi_map& res, bool allow_pq) {
    uint64_t num_finalizers {0};
    fc::raw::unpack(persist_file, num_finalizers);
    for (size_t i=0; i<num_finalizers; ++i) {
-      bls_public_key pubkey;
+      finalizer_public_key pubkey;
       my_finalizers_t::fsi_t fsi;
       fc::raw::unpack(persist_file, pubkey);
+      EOS_ASSERT(allow_pq || !pubkey.is_pq(), finalizer_safety_exception, "PQ key in legacy finalizer safety file");
       unpack_v1(persist_file, fsi);
-      res.emplace(pubkey, fsi);
+      const auto [it, inserted] = res.emplace(pubkey, fsi);
+      EOS_ASSERT(!allow_pq || inserted, finalizer_safety_exception, "Duplicate key in finalizer safety file");
    }
 }
 
@@ -357,6 +360,14 @@ my_finalizers_t::fsi_map my_finalizers_t::load_finalizer_safety_info() {
       case safety_file_version_1:
          load_finalizer_safety_info_v1(res);
          break;
+      case safety_file_version_2: {
+         digest_type stored_chain_id;
+         fc::raw::unpack(persist_file, stored_chain_id);
+         EOS_ASSERT(!chain_id.empty() && stored_chain_id == chain_id, finalizer_safety_exception,
+                    "Finalizer safety file belongs to a different chain");
+         load_finalizer_safety_info_v1(res, true);
+         break;
+      }
       default:
          assert(0);
       }
@@ -368,6 +379,10 @@ my_finalizers_t::fsi_map my_finalizers_t::load_finalizer_safety_info() {
          fc::raw::unpack(persist_file, cs);
          EOS_ASSERT(cs == calculated_checksum, finalizer_safety_exception,
                     "bad checksum reading finalizer safety persistence file: ${p}", ("p", persist_file_path));
+      }
+      if (file_version == safety_file_version_2) {
+         EOS_ASSERT(cfile_ds.tellp() == std::filesystem::file_size(persist_file_path), finalizer_safety_exception,
+                    "Trailing bytes in finalizer safety persistence file: ${p}", ("p", persist_file_path));
       }
 
       // close file after write
@@ -390,10 +405,13 @@ void my_finalizers_t::set_keys(const std::map<std::string, std::string>& finaliz
    assert(finalizers.empty()); // set_keys should be called only once at startup
    fsi_map safety_info = load_finalizer_safety_info();
    for (const auto& [pub_key_str, priv_key_str] : finalizer_keys) {
-      auto public_key {bls_public_key{pub_key_str}};
+      auto public_key {finalizer_public_key{pub_key_str}};
+      auto private_key {finalizer_private_key{priv_key_str}};
+      private_key.expand();
+      EOS_ASSERT(private_key.get_public_key() == public_key, finalizer_safety_exception, "Finalizer key pair does not match");
       auto it  = safety_info.find(public_key);
       const auto& fsi = it != safety_info.end() ? it->second : default_fsi;
-      finalizers.emplace(public_key, finalizer{bls_private_key{priv_key_str}, fsi});
+      finalizers.emplace(public_key, finalizer{private_key, fsi});
    }
 
    // Now that we have updated the  finalizer_safety_info of our local finalizers,
@@ -405,7 +423,7 @@ void my_finalizers_t::set_keys(const std::map<std::string, std::string>& finaliz
    // finalizers.
    // --------------------------------------------------------------------------------------------
    for (const auto& [pub_key_str, priv_key_str] : finalizer_keys)
-      safety_info.erase(bls_public_key{pub_key_str});
+      safety_info.erase(finalizer_public_key{pub_key_str});
 
    // now only inactive finalizers remain in safety_info => move it to inactive_safety_info
    inactive_safety_info = std::move(safety_info);

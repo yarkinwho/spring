@@ -2,6 +2,7 @@
 
 #include <eosio/chain/types.hpp>
 #include <eosio/chain/finalizer_authority.hpp>
+#include <eosio/chain/exceptions.hpp>
 #include <fc/container/ordered_diff.hpp>
 
 namespace eosio::chain {
@@ -22,6 +23,39 @@ namespace eosio::chain {
       uint32_t                         generation = 0; ///< sequentially incrementing version number
       uint64_t                         threshold = 0;  ///< vote weight threshold to finalize blocks
       std::vector<finalizer_authority> finalizers;     ///< Instant Finality voter set
+
+      finalizer_algorithm algorithm() const {
+         return finalizers.empty() ? finalizer_algorithm::bls : finalizers.front().public_key.algorithm();
+      }
+
+      bool is_pq() const { return algorithm() != finalizer_algorithm::bls; }
+
+      void validate(bool allow_mldsa87, bool allow_falcon1024 = false,
+                    bool allow_mldsa65 = false, bool allow_falcon512 = false) const {
+         EOS_ASSERT(!finalizers.empty(), action_validate_exception, "Finalizers cannot be empty");
+         EOS_ASSERT(algorithm() != finalizer_algorithm::mldsa87 || allow_mldsa87, action_validate_exception,
+                    "ML-DSA-87 finality is not activated");
+         EOS_ASSERT(algorithm() != finalizer_algorithm::falcon1024 || allow_falcon1024, action_validate_exception,
+                    "Falcon-1024 finality is not activated");
+         EOS_ASSERT(algorithm() != finalizer_algorithm::mldsa65 || allow_mldsa65, action_validate_exception,
+                    "ML-DSA-65 finality is not activated");
+         EOS_ASSERT(algorithm() != finalizer_algorithm::falcon512 || allow_falcon512, action_validate_exception,
+                    "Falcon-512 finality is not activated");
+         EOS_ASSERT(finalizers.size() <= (is_pq() ? config::max_pq_finalizers : config::max_finalizers),
+                    action_validate_exception, "Finalizer policy exceeds the maximum finalizer count");
+         uint64_t sum = 0;
+         std::set<finalizer_public_key> keys;
+         for (const auto& f : finalizers) {
+            EOS_ASSERT(f.public_key.algorithm() == algorithm(), action_validate_exception, "Mixed finalizer algorithms are not supported");
+            EOS_ASSERT(f.description.size() <= config::max_finalizer_description_size,
+                       action_validate_exception, "Finalizer description exceeds the maximum size");
+            EOS_ASSERT(keys.insert(f.public_key).second, action_validate_exception, "Duplicate finalizer public key");
+            EOS_ASSERT(std::numeric_limits<uint64_t>::max() - sum >= f.weight,
+                       action_validate_exception, "Finalizer weight sum overflows");
+            sum += f.weight;
+         }
+         EOS_ASSERT(threshold > sum / 2 && threshold <= sum, action_validate_exception, "Invalid finalizer policy threshold");
+      }
 
       finalizer_policy_diff create_diff(const finalizer_policy& target) const {
          return {.generation = target.generation,

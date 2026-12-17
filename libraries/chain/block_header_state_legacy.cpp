@@ -289,6 +289,15 @@ namespace eosio::chain {
          maybe_new_producer_schedule.emplace(new_producer_schedule);
       }
 
+      if (maybe_new_producer_schedule) {
+         for (const auto& producer : maybe_new_producer_schedule->producers) {
+            producer_authority::for_each_key(producer.authority, [&](const public_key_type& key) {
+               EOS_ASSERT(key.which() < fc::crypto::mldsa87::type_index, unactivated_key_type,
+                          "PQ producer keys are not supported in legacy blocks");
+            });
+         }
+      }
+
       protocol_feature_activation_set_ptr new_activated_protocol_features;
       {  // handle protocol_feature_activation
          if (auto it = exts.find(protocol_feature_activation::extension_id()); it != exts.end()) {
@@ -340,6 +349,12 @@ namespace eosio::chain {
                                  bool skip_validate_signee
    )&&
    {
+      EOS_ASSERT(h.producer_signature.which() < fc::crypto::mldsa87::type_index, unactivated_signature_type,
+                 "PQ signatures are not supported in legacy blocks");
+      for (const auto& sig : additional_signatures) {
+         EOS_ASSERT(sig.which() < fc::crypto::mldsa87::type_index, unactivated_signature_type,
+                    "PQ signatures are not supported in legacy blocks");
+      }
       if( !additional_signatures.empty() ) {
          bool wtmsig_enabled = detail::is_builtin_activated(prev_activated_protocol_features, pfs, builtin_protocol_feature_t::wtmsig_block_signatures);
 
@@ -418,6 +433,12 @@ namespace eosio::chain {
    }
 
    void block_header_state_legacy::verify_signee( )const {
+      EOS_ASSERT(header.producer_signature.which() < fc::crypto::mldsa87::type_index, unactivated_signature_type,
+                 "PQ signatures are not supported in legacy blocks");
+      for (const auto& sig : additional_signatures) {
+         EOS_ASSERT(sig.which() < fc::crypto::mldsa87::type_index, unactivated_signature_type,
+                    "PQ signatures are not supported in legacy blocks");
+      }
 
       auto num_keys_in_authority = std::visit([](const auto &a){ return a.keys.size(); }, valid_block_signing_authority);
       EOS_ASSERT(1 + additional_signatures.size() <= num_keys_in_authority, wrong_signing_key,

@@ -567,7 +567,7 @@ namespace eosio::testing {
 
             std::vector<bls_public_key> active_keys;
             for (const auto& auth : finpol->finalizers)
-               active_keys.push_back(auth.public_key);
+               active_keys.push_back(auth.public_key.bls_key());
             std::sort(active_keys.begin(), active_keys.end());
             for (size_t i=0; i<keys.size(); ++i)
                BOOST_REQUIRE_EQUAL(keys[i], active_keys[i]);

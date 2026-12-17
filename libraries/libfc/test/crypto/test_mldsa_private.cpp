@@ -185,4 +185,70 @@ BOOST_AUTO_TEST_CASE(shared_secret_rejected) try {
    BOOST_CHECK(r1.generate_shared_secret(other_r1.get_public_key()) == other_r1.generate_shared_secret(r1.get_public_key()));
 } FC_LOG_AND_RETHROW();
 
+BOOST_AUTO_TEST_CASE(signature_domain_separation) try {
+   auto key = fixture_key();
+   auto pub = std::get<mldsa87::public_key>(key.get_public_key()._storage);
+   std::vector<uint8_t> message(64, 7);
+   std::array<std::span<const uint8_t>, 4> contexts = {{
+      {mldsa87::signature_context, sizeof(mldsa87::signature_context) - 1},
+      {mldsa87::producer_signature_context, sizeof(mldsa87::producer_signature_context) - 1},
+      {mldsa87::finality_signature_context, sizeof(mldsa87::finality_signature_context) - 1},
+      {mldsa87::finalizer_pop_context, sizeof(mldsa87::finalizer_pop_context) - 1}
+   }};
+
+   for(size_t i = 0; i < contexts.size(); ++i) {
+      auto sig = key.sign_raw(message, contexts[i]);
+      BOOST_REQUIRE_EQUAL(sig.size(), mldsa87::signature_size);
+      for(size_t j = 0; j < contexts.size(); ++j)
+         BOOST_CHECK_EQUAL(pub.verify_raw(message, sig, contexts[j]), i == j);
+
+      auto changed_message = message;
+      changed_message[0] ^= 1;
+      BOOST_CHECK(!pub.verify_raw(changed_message, sig, contexts[i]));
+      sig.back() ^= 1;
+      BOOST_CHECK(!pub.verify_raw(message, sig, contexts[i]));
+      sig.pop_back();
+      BOOST_CHECK(!pub.verify_raw(message, sig, contexts[i]));
+   }
+} FC_LOG_AND_RETHROW();
+
+BOOST_AUTO_TEST_CASE(producer_context_envelope) try {
+   auto key = fixture_key();
+   auto digest = sha256::hash(std::string("producer block signing"));
+   std::span<const uint8_t> context(mldsa87::producer_signature_context, sizeof(mldsa87::producer_signature_context) - 1);
+   auto block_signature = key.sign_with_context(digest, context);
+   auto restored = signature(block_signature.to_string());
+   BOOST_CHECK(public_key::recover_with_context(restored, digest, context) == key.get_public_key());
+   BOOST_CHECK_THROW(public_key(restored, digest), fc::exception);
+   BOOST_CHECK_THROW(public_key::recover_with_context(key.sign(digest), digest, context), fc::exception);
+   BOOST_CHECK_THROW(public_key::recover_with_context(restored, sha256::hash(std::string("other block")), context), fc::exception);
+
+   for (const auto& pq : {private_key::generate_mldsa65(), private_key::generate_falcon512(),
+                          private_key::generate_falcon1024()}) {
+      BOOST_CHECK_THROW(pq.sign_with_context(digest, context), fc::exception);
+      BOOST_CHECK_THROW(public_key::recover_with_context(pq.sign(digest), digest, context), fc::exception);
+   }
+
+   for(const auto& legacy : {private_key::generate(), private_key::generate_r1()}) {
+      BOOST_CHECK_THROW(legacy.sign_with_context(digest, context), fc::exception);
+      BOOST_CHECK_THROW(legacy.sign_raw({}, context), fc::exception);
+      BOOST_CHECK_THROW(public_key::recover_with_context(legacy.sign(digest), digest, context), fc::exception);
+   }
+} FC_LOG_AND_RETHROW();
+
+BOOST_AUTO_TEST_CASE(raw_signature_context_boundaries) try {
+   auto key = fixture_key();
+   auto pub = std::get<mldsa87::public_key>(key.get_public_key()._storage);
+   auto digest = sha256::hash(std::string("context size limits"));
+   std::vector<uint8_t> context(255, 1);
+   auto sig = key.sign_raw({}, context);
+   BOOST_CHECK(pub.verify_raw({}, sig, context));
+   context.push_back(1);
+   BOOST_CHECK(!pub.verify_raw({}, sig, context));
+   BOOST_CHECK_THROW(key.sign_raw({}, context), fc::exception);
+   BOOST_CHECK_THROW(key.sign_with_context(digest, context), fc::exception);
+   BOOST_CHECK(!mldsa87::public_key().verify_raw({}, sig, {}));
+   BOOST_CHECK_THROW(mldsa87::private_key().sign_raw({}, {}), fc::exception);
+} FC_LOG_AND_RETHROW();
+
 BOOST_AUTO_TEST_SUITE_END()

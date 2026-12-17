@@ -1732,12 +1732,18 @@ fc::variant get_global_row( const database& db, const abi_def& abi, const abi_se
    return abis.binary_to_variant(abis.get_table_type("global"_n), data, abi_serializer::create_yield_function( abi_serializer_max_time_us ), shorten_abi_errors );
 }
 
-read_only::get_finalizer_info_result read_only::get_finalizer_info( const read_only::get_finalizer_info_params& p, const fc::time_point& ) const {
+read_only::get_finalizer_info_result read_only::get_finalizer_info( const read_only::get_finalizer_info_params& p, const fc::time_point& deadline ) const {
    read_only::get_finalizer_info_result result;
+   const auto state = db.get_finalizer_state(p.block_id);
+   EOS_ASSERT(state, unknown_block_exception, "Finalizer state is unavailable for the requested block");
+   result.block_id = state->block_id;
+   result.block_num = state->block_num;
+   result.finality_digest = state->finality_digest;
+   result.pending_finalizer_policy_block_num = state->pending_policy_block_num;
 
    // Finalizer keys present in active_finalizer_policy and pending_finalizer_policy.
    // Use std::set for eliminating duplications.
-   std::set<fc::crypto::blslib::bls_public_key> finalizer_keys;
+   std::set<chain::finalizer_public_key> finalizer_keys;
 
    // Populate a particular finalizer policy
    auto add_policy_to_result = [&](const finalizer_policy_ptr& from_policy, fc::variant& to_policy) {
@@ -1752,11 +1758,18 @@ read_only::get_finalizer_info_result read_only::get_finalizer_info( const read_o
    };
 
    // Populate active_finalizer_policy and pending_finalizer_policy
-   add_policy_to_result(db.head_active_finalizer_policy(), result.active_finalizer_policy);
-   add_policy_to_result(db.head_pending_finalizer_policy(), result.pending_finalizer_policy);
+   add_policy_to_result(state->active_policy, result.active_finalizer_policy);
+   add_policy_to_result(state->pending_policy, result.pending_finalizer_policy);
+   for (const auto& [block_num, policy] : state->proposed_policies) {
+      EOS_ASSERT(fc::time_point::now() < deadline, deadline_exception, "Finalizer state query exceeded its deadline");
+      fc::variant policy_value;
+      to_variant(*policy, policy_value);
+      result.proposed_finalizer_policies.emplace_back(fc::mutable_variant_object()
+         ("block_num", block_num)("policy", std::move(policy_value)));
+   }
 
-   // Populate last_tracked_votes
-   if (last_tracked_votes) {
+   // The vote cache describes the current head, not historical state.
+   if (!p.block_id && last_tracked_votes) {
       for (const auto& k: finalizer_keys) {
          if (const auto& v = last_tracked_votes->get_last_vote_info(k)) {
             result.last_tracked_votes.emplace_back(*v);

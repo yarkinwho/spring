@@ -364,7 +364,8 @@ struct assembled_block {
    }
 
    completed_block complete_block(const protocol_feature_set& pfs, validator_t validator,
-                                  const signer_callback_type& signer, const block_signing_authority& valid_block_signing_authority) {
+                                  const signer_callback_type& signer, const block_signing_authority& valid_block_signing_authority,
+                                  const chain_id_type& chain_id) {
       return std::visit(overloaded{[&](assembled_block_legacy& ab) {
                                       auto bsp = std::make_shared<block_state_legacy>(
                                          std::move(ab.pending_block_header_state), std::move(ab.unsigned_block),
@@ -374,7 +375,7 @@ struct assembled_block {
                                    [&](assembled_block_if& ab) {
                                       auto bsp = std::make_shared<block_state>(ab.bhs, std::move(ab.trx_metas),
                                                                                std::move(ab.trx_receipts), ab.valid, ab.qc, signer,
-                                                                               valid_block_signing_authority, ab.action_mroot);
+                                                                               valid_block_signing_authority, ab.action_mroot, chain_id);
                                       return completed_block{block_handle{std::move(bsp)}};
                                    }},
                         v);
@@ -1040,7 +1041,7 @@ struct controller_impl {
                                       return fork_db_.apply_s<block_state_ptr>([&](const auto& fork_db) {
                                          return fork_db.get_block(id);
                                       });
-                                   }};
+                                   }, chain_id};
 
    int64_t set_proposed_producers_legacy( vector<producer_authority> producers );
 
@@ -1287,7 +1288,7 @@ struct controller_impl {
     chain_id( chain_id ),
     read_mode( cfg.read_mode ),
     thread_pool(),
-    my_finalizers(cfg.finalizers_dir / config::safety_filename),
+    my_finalizers(cfg.finalizers_dir / config::safety_filename, chain_id),
     main_thread_timer(timer), // assumes constructor is called from main thread
     wasmif( conf.wasm_runtime, conf.eosvmoc_tierup, db, main_thread_timer, conf.state_dir, conf.eosvmoc_config, !conf.profile_accounts.empty() )
    {
@@ -1315,6 +1316,10 @@ struct controller_impl {
       set_activation_handler<builtin_protocol_feature_t::bls_primitives>();
       set_activation_handler<builtin_protocol_feature_t::disable_deferred_trxs_stage_2>();
       set_activation_handler<builtin_protocol_feature_t::savanna>();
+      set_activation_handler<builtin_protocol_feature_t::mldsa87_finality>();
+      set_activation_handler<builtin_protocol_feature_t::falcon1024_finality>();
+      set_activation_handler<builtin_protocol_feature_t::mldsa65_finality>();
+      set_activation_handler<builtin_protocol_feature_t::falcon512_finality>();
 
       irreversible_block.connect([this](const block_signal_params& t) {
          const auto& [ block, id] = t;
@@ -2042,6 +2047,11 @@ struct controller_impl {
 
       protocol_features.init( db );
       authorization.validate_pq_permissions();
+      block_handle_accessor::apply_s<void>(chain_head, [&](const block_state_ptr& head) {
+         detail::validate_restored_policies(*head, [&](builtin_protocol_feature_t feature) {
+            return is_builtin_activated(feature);
+         });
+      });
 
       // At startup, no transaction specific logging is possible
       if (auto dm_logger = get_deep_mind_logger(false)) {
@@ -4191,9 +4201,9 @@ struct controller_impl {
       log_and_drop_future<void> verify_qc_future;
       if constexpr (is_proper_savanna_block) {
          if (qc) {
-            verify_qc_future = post_async_task(thread_pool.get_executor(), [&qc, &prev] {
+            verify_qc_future = post_async_task(thread_pool.get_executor(), [this, &qc, &prev] {
                // do both signature verification and basic checks in the async task
-               prev.verify_qc(*qc);
+               prev.verify_qc(*qc, chain_id);
             });
          }
       }
@@ -4204,16 +4214,18 @@ struct controller_impl {
                   "invalid block transaction merkle root ${b} != ${c}", ("b", b->transaction_mroot)("c", trx_mroot) );
 
       const bool skip_validate_signee = false;
-      auto bsp = std::make_shared<BS>(
-            prev,
-            b,
-            protocol_features.get_protocol_feature_set(),
-            [this]( block_timestamp_type timestamp,
-                    const flat_set<digest_type>& cur_features,
-                    const vector<digest_type>& new_features )
-            { check_protocol_features( timestamp, cur_features, new_features ); },
-            skip_validate_signee
-      );
+      validator_t validator = [this](block_timestamp_type timestamp, const flat_set<digest_type>& cur_features,
+                                     const vector<digest_type>& new_features) {
+         check_protocol_features(timestamp, cur_features, new_features);
+      };
+      auto bsp = [&] {
+         if constexpr (is_proper_savanna_block)
+            return std::make_shared<BS>(prev, b, protocol_features.get_protocol_feature_set(), validator,
+                                       skip_validate_signee, chain_id);
+         else
+            return std::make_shared<BS>(prev, b, protocol_features.get_protocol_feature_set(), validator,
+                                       skip_validate_signee);
+      }();
 
       EOS_ASSERT( id == bsp->id(), block_validate_exception,
                   "provided id ${id} does not match block id ${bid}", ("id", id)("bid", bsp->id()) );
@@ -4348,12 +4360,19 @@ struct controller_impl {
 
                      if (conf.force_all_checks) {
                         // verify signatures only if `conf.force_all_checks`
-                        head->verify_qc_signatures(*qc);
+                        head->verify_qc_signatures(*qc, chain_id);
                      }
                   }
                }
 
-               BSP bsp = std::make_shared<typename BSP::element_type>(*head, b, protocol_features.get_protocol_feature_set(), validator, skip_validate_signee);
+               BSP bsp = [&] {
+                  if constexpr (std::is_same_v<BSP, block_state_ptr>)
+                     return std::make_shared<block_state>(*head, b, protocol_features.get_protocol_feature_set(), validator,
+                                                         skip_validate_signee, chain_id);
+                  else
+                     return std::make_shared<block_state_legacy>(*head, b, protocol_features.get_protocol_feature_set(), validator,
+                                                                skip_validate_signee);
+               }();
 
                if (apply_block(bsp, controller::block_status::irreversible, trx_meta_cache_lookup{}) == controller::apply_blocks_result::complete) {
                   // On replay, log_irreversible is not called and so no irreversible_block signal is emitted.
@@ -5299,7 +5318,8 @@ void controller::assemble_and_complete_block( const signer_callback_type& signer
       my->protocol_features.get_protocol_feature_set(),
       [](block_timestamp_type timestamp, const flat_set<digest_type>& cur_features, const vector<digest_type>& new_features) {},
       signer_callback,
-      valid_block_signing_authority);
+      valid_block_signing_authority,
+      my->chain_id);
 }
 
 void controller::commit_block() {
@@ -5602,6 +5622,16 @@ int64_t controller::set_proposed_producers( transaction_context& trx_context, ve
    assert(my->pending);
    assert(std::holds_alternative<building_block>(my->pending->_block_stage));
    auto& bb = std::get<building_block>(my->pending->_block_stage);
+   for (const auto& producer : producers) {
+      producer_authority::for_each_key(producer.authority, [&](const public_key_type& key) {
+         EOS_ASSERT(key.which() <= fc::crypto::mldsa87::type_index, unactivated_key_type,
+                    "Unsupported block signing algorithm");
+         EOS_ASSERT(key.which() != fc::crypto::mldsa87::type_index ||
+                    (std::holds_alternative<building_block::building_block_if>(bb.v) &&
+                     is_builtin_activated(builtin_protocol_feature_t::mldsa87_block_signatures)),
+                    unactivated_key_type, "ML-DSA-87 producer keys require MLDSA87_BLOCK_SIGNATURES in Savanna");
+      });
+   }
    return bb.apply<int64_t>([&](building_block::building_block_legacy&) {
                                return my->set_proposed_producers_legacy(std::move(producers));
                             },
@@ -5733,6 +5763,33 @@ finalizer_policy_ptr controller::head_active_finalizer_policy()const {
 finalizer_policy_ptr controller::head_pending_finalizer_policy()const {
    return block_handle_accessor::apply_s<finalizer_policy_ptr>(my->chain_head, [](const auto& head) {
       return (head->pending_finalizer_policy ? head->pending_finalizer_policy->second : nullptr);
+   });
+}
+
+std::optional<controller::finalizer_state> controller::get_finalizer_state(std::optional<block_id_type> id)const {
+   auto make_state = [](const auto& bsp) {
+      finalizer_state result;
+      result.block_id = bsp->id();
+      result.block_num = bsp->block_num();
+      if constexpr (std::is_same_v<std::decay_t<decltype(bsp)>, block_state_ptr>) {
+         result.finality_digest = bsp->strong_digest;
+         result.active_policy = bsp->active_finalizer_policy;
+         if (bsp->pending_finalizer_policy) {
+            result.pending_policy_block_num = bsp->pending_finalizer_policy->first;
+            result.pending_policy = bsp->pending_finalizer_policy->second;
+         }
+         result.proposed_policies = bsp->proposed_finalizer_policies;
+      }
+      return result;
+   };
+
+   if (!id || *id == my->chain_head.id())
+      return block_handle_accessor::apply<finalizer_state>(my->chain_head, make_state);
+
+   return my->fork_db_.apply<std::optional<finalizer_state>>([&](const auto& fork_db) -> std::optional<finalizer_state> {
+      if (auto bsp = fork_db.get_block(*id, include_root_t::yes))
+         return make_state(bsp);
+      return {};
    });
 }
 
@@ -6143,7 +6200,7 @@ void controller::set_node_finalizer_keys(const bls_pub_priv_key_map_t& finalizer
    my->set_node_finalizer_keys(finalizer_keys);
 }
 
-bool controller::is_node_finalizer_key(const bls_public_key& key) const {
+bool controller::is_node_finalizer_key(const finalizer_public_key& key) const {
    return my->my_finalizers.contains(key);
 }
 
@@ -6295,6 +6352,34 @@ template<>
 void controller_impl::on_activation<builtin_protocol_feature_t::savanna>() {
    db.modify( db.get<protocol_state_object>(), [&]( auto& ps ) {
       add_intrinsic_to_whitelist( ps.whitelisted_intrinsics, "set_finalizers" );
+   } );
+}
+
+template<>
+void controller_impl::on_activation<builtin_protocol_feature_t::mldsa87_finality>() {
+   db.modify( db.get<protocol_state_object>(), [&]( auto& ps ) {
+      add_intrinsic_to_whitelist( ps.whitelisted_intrinsics, "verify_mldsa87_finalizer_key" );
+   } );
+}
+
+template<>
+void controller_impl::on_activation<builtin_protocol_feature_t::falcon1024_finality>() {
+   db.modify( db.get<protocol_state_object>(), [&]( auto& ps ) {
+      add_intrinsic_to_whitelist( ps.whitelisted_intrinsics, "verify_falcon1024_finalizer_key" );
+   } );
+}
+
+template<>
+void controller_impl::on_activation<builtin_protocol_feature_t::mldsa65_finality>() {
+   db.modify( db.get<protocol_state_object>(), [&]( auto& ps ) {
+      add_intrinsic_to_whitelist( ps.whitelisted_intrinsics, "verify_mldsa65_finalizer_key" );
+   } );
+}
+
+template<>
+void controller_impl::on_activation<builtin_protocol_feature_t::falcon512_finality>() {
+   db.modify( db.get<protocol_state_object>(), [&]( auto& ps ) {
+      add_intrinsic_to_whitelist( ps.whitelisted_intrinsics, "verify_falcon512_finalizer_key" );
    } );
 }
 

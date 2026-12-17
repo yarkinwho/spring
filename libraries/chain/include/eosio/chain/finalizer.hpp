@@ -59,16 +59,17 @@ namespace eosio::chain {
          bool          monotony_check {false};
       };
 
-      const bls_private_key         priv_key;
+      const finalizer_private_key   priv_key;
       finalizer_safety_information  fsi;
 
       vote_result  decide_vote(const block_state_ptr& bsp);
-      vote_message_ptr maybe_vote(const bls_public_key& pub_key, const block_state_ptr& bsp, const digest_type& digest);
+      vote_message_ptr maybe_vote(const finalizer_public_key& pub_key, const block_state_ptr& bsp, const digest_type& digest,
+                                   const digest_type& chain_id = {});
 
       // finalizer has voted strong, update fsi if it does not already contain vote or better
       bool maybe_update_fsi(const block_state_ptr& bsp);
 
-      finalizer(const bls_private_key& priv_key, const finalizer_safety_information& fsi)
+      finalizer(const finalizer_private_key& priv_key, const finalizer_safety_information& fsi)
          : priv_key(priv_key)
          , fsi(fsi) {}
    };
@@ -83,20 +84,23 @@ namespace eosio::chain {
       ///                               checksum to verify data on read. Removes FSI
       ///                               votes_forked_since_latest_strong_vote from the version 0 FSI and replaces it
       ///                               with other_branch_latest_time.
+      /// Version 2: Adds a chain ID and versioned finalizer keys, preserving all prior safety records.
       ///
       static constexpr uint64_t safety_file_version_0       = 0;
       static constexpr uint64_t safety_file_version_1       = 1;
-      static constexpr uint64_t current_safety_file_version = safety_file_version_1;
+      static constexpr uint64_t safety_file_version_2       = 2;
+      static constexpr uint64_t current_safety_file_version = safety_file_version_2;
 
       using fsi_t   = finalizer_safety_information;
-      using fsi_map = std::map<const bls_public_key, fsi_t>;
+      using fsi_map = std::map<const finalizer_public_key, fsi_t>;
       using vote_t  = std::tuple<vote_message_ptr, finalizer_authority_ptr, finalizer_authority_ptr>;
 
    private:
       using persist_file_t = fc::datastream_crc<fc::datastream<fc::cfile>>;
-      using finalizer_map_t = std::map<bls_public_key, finalizer>;
+      using finalizer_map_t = std::map<finalizer_public_key, finalizer>;
 
       const std::filesystem::path       persist_file_path;     // where we save the safety data
+      const digest_type                 chain_id;
       std::atomic<bool>                 has_voted{false};      // true if this node has voted and updated safety info
       mutable std::mutex                mtx;
       mutable fc::datastream<fc::cfile> cfile_ds;              // we want to keep the file open for speed
@@ -108,8 +112,9 @@ namespace eosio::chain {
       mutable boost::crc_32_type        inactive_crc32; // cached value
 
    public:
-      explicit my_finalizers_t(const std::filesystem::path& persist_file_path)
+      explicit my_finalizers_t(const std::filesystem::path& persist_file_path, const digest_type& chain_id = {})
          : persist_file_path(persist_file_path)
+         , chain_id(chain_id)
       {}
 
       template<class F> // thread safe, F(vote_t)
@@ -122,7 +127,7 @@ namespace eosio::chain {
          std::vector<vote_t> votes;
          votes.reserve(finalizers.size());
 
-         auto in_policy = [](finalizer_authority_ptr& auth, const finalizer_policy_ptr& finalizer_policy, const bls_public_key& key) {
+         auto in_policy = [](finalizer_authority_ptr& auth, const finalizer_policy_ptr& finalizer_policy, const finalizer_public_key& key) {
             return std::ranges::any_of(finalizer_policy->finalizers, [&](const finalizer_authority& fin_auth) {
                if (fin_auth.public_key == key) {
                   auth = finalizer_authority_ptr{finalizer_policy, &fin_auth}; // use aliasing shared_ptr constructor
@@ -145,7 +150,7 @@ namespace eosio::chain {
             // don't shortcut in_pending as we want to signal both active_auth & pending_auth if appropriate
             bool in_pending = bsp->pending_finalizer_policy && in_policy(pending_auth, bsp->pending_finalizer_policy->second, f.first);
             if (in_active || in_pending) {
-               vote_message_ptr vote_msg = f.second.maybe_vote(f.first, bsp, bsp->strong_digest);
+               vote_message_ptr vote_msg = f.second.maybe_vote(f.first, bsp, bsp->strong_digest, chain_id);
                if (vote_msg)
                   votes.push_back(vote_t{std::move(vote_msg), std::move(active_auth), std::move(pending_auth)});
             }
@@ -166,7 +171,7 @@ namespace eosio::chain {
 
       size_t  size() const { return finalizers.size(); }   // doesn't change, thread safe
       bool    empty() const { return finalizers.empty(); } // doesn't change, thread safe
-      bool    contains(const bls_public_key& pub_key) const { return finalizers.contains(pub_key); } // doesn't change, thread safe
+      bool    contains(const finalizer_public_key& pub_key) const { return finalizers.contains(pub_key); } // doesn't change, thread safe
 
       template<typename F>
       bool all_of_public_keys(F&& f) const { // only access keys which do not change, thread safe
@@ -188,8 +193,8 @@ namespace eosio::chain {
       fsi_map load_finalizer_safety_info();
 
       // for testing purposes only, not thread safe
-      const fsi_t& get_fsi(const bls_public_key& k) const { return finalizers.at(k).fsi; }
-      void set_fsi(const bls_public_key& k, const fsi_t& fsi) {
+      const fsi_t& get_fsi(const finalizer_public_key& k) const { return finalizers.at(k).fsi; }
+      void set_fsi(const finalizer_public_key& k, const fsi_t& fsi) {
          if (auto it = finalizers.find(k); it != finalizers.end())
             it->second.fsi = fsi;
          else
@@ -198,7 +203,7 @@ namespace eosio::chain {
 
    private:
       void load_finalizer_safety_info_v0(fsi_map& res);
-      void load_finalizer_safety_info_v1(fsi_map& res);
+      void load_finalizer_safety_info_v1(fsi_map& res, bool allow_pq = false);
    };
 
 }

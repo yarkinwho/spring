@@ -2,11 +2,13 @@
 #include <eosio/chain/authorization_manager.hpp>
 #include <eosio/chain/transaction_context.hpp>
 #include <eosio/chain/apply_context.hpp>
+#include <eosio/chain/webassembly/finalizer.hpp>
 #include <fc/io/datastream.hpp>
 #include <fc/crypto/modular_arithmetic.hpp>
 #include <fc/crypto/blake2.hpp>
 #include <fc/crypto/sha3.hpp>
 #include <fc/crypto/k1_recover.hpp>
+#include <fc/crypto/mldsa87.hpp>
 #include <bn256/bn256.h>
 #include <bls12-381/bls12-381.hpp>
 
@@ -94,6 +96,57 @@ namespace eosio::chain::webassembly {
          fc::raw::pack(out_ds, recovered);
          return out_ds.tellp();
       }
+   }
+
+   static fc::sha256 finalizer_proof_digest(const chain_id_type& chain_id, uint64_t account, span<const char> public_key) {
+      fc::sha256::encoder encoder;
+      fc::raw::pack(encoder, chain_id);
+      fc::raw::pack(encoder, account);
+      encoder.write(public_key.data(), public_key.size());
+      return encoder.result();
+   }
+
+   static int32_t verify_pq_finalizer_key(apply_context& context, finalizer_algorithm algorithm, uint64_t account,
+                                          span<const char> public_key, span<const char> proof) {
+      EOS_ASSERT(context.control.is_builtin_activated(pq_finality_feature(algorithm)),
+                 wasm_execution_error, "PQ finality algorithm is not activated");
+
+      if (public_key.size() != pq_public_key_size(algorithm) || proof.size() != pq_signature_size(algorithm))
+         return 0;
+
+      context.trx_context.checktime();
+      const auto digest = finalizer_proof_digest(context.control.get_chain_id(), account, public_key);
+      bool valid = false;
+      try {
+         valid = verify_finalizer_proof(
+            algorithm, digest.to_uint8_span(),
+            {reinterpret_cast<const uint8_t*>(public_key.data()), public_key.size()},
+            {reinterpret_cast<const uint8_t*>(proof.data()), proof.size()});
+      } catch (const fc::exception&) {
+         return 0;
+      }
+      context.trx_context.checktime();
+      return valid ? 1 : 0;
+   }
+
+   int32_t interface::verify_mldsa87_finalizer_key(uint64_t account, span<const char> public_key,
+                                                   span<const char> proof) const {
+      return verify_pq_finalizer_key(context, finalizer_algorithm::mldsa87, account, public_key, proof);
+   }
+
+   int32_t interface::verify_falcon1024_finalizer_key(uint64_t account, span<const char> public_key,
+                                                      span<const char> proof) const {
+      return verify_pq_finalizer_key(context, finalizer_algorithm::falcon1024, account, public_key, proof);
+   }
+
+   int32_t interface::verify_mldsa65_finalizer_key(uint64_t account, span<const char> public_key,
+                                                   span<const char> proof) const {
+      return verify_pq_finalizer_key(context, finalizer_algorithm::mldsa65, account, public_key, proof);
+   }
+
+   int32_t interface::verify_falcon512_finalizer_key(uint64_t account, span<const char> public_key,
+                                                     span<const char> proof) const {
+      return verify_pq_finalizer_key(context, finalizer_algorithm::falcon512, account, public_key, proof);
    }
 
    void interface::assert_sha256(legacy_span<const char> data, legacy_ptr<const fc::sha256> hash_val) const {

@@ -16,6 +16,8 @@ constexpr size_t private_key_type_index = 5;
 constexpr size_t public_key_size = parameters::public_key_size;
 constexpr size_t private_key_size = parameters::private_key_size;
 constexpr size_t signature_size = parameters::signature_size;
+constexpr uint8_t finality_signature_context[] = "Antelope-Falcon512-Finality-v1";
+constexpr uint8_t finalizer_pop_context[] = "Antelope-Falcon512-Finalizer-PoP-v1";
 
 constexpr const char* type_prefix = "FALCON512";
 constexpr const char* public_key_prefix = "PUB_FALCON512_";

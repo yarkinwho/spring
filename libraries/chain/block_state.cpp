@@ -1,4 +1,5 @@
 #include <eosio/chain/block_state.hpp>
+#include <eosio/chain/block_signature.hpp>
 #include <eosio/chain/block_header_state_utils.hpp>
 #include <eosio/chain/block_state_legacy.hpp>
 #include <eosio/chain/finalizer.hpp>
@@ -13,7 +14,8 @@ namespace detail {
 
    inline void verify_signee(const signature_type& producer_signature, const block_id_type& block_id,
                              const std::vector<signature_type>& additional_signatures,
-                             const block_signing_authority& valid_block_signing_authority)
+                             const block_signing_authority& valid_block_signing_authority,
+                             const chain_id_type& chain_id)
    {
       auto num_keys_in_authority = std::visit([](const auto& a) { return a.keys.size(); },
                                               valid_block_signing_authority);
@@ -24,10 +26,10 @@ namespace detail {
                  ("authority", valid_block_signing_authority));
 
       std::set<public_key_type> keys;
-      keys.emplace(fc::crypto::public_key(producer_signature, block_id, true));
+      keys.emplace(recover_block_signing_key(producer_signature, block_id, chain_id));
 
       for (const auto& s : additional_signatures) {
-         auto res = keys.emplace(s, block_id, true);
+         auto res = keys.emplace(recover_block_signing_key(s, block_id, chain_id));
          EOS_ASSERT(res.second, wrong_signing_key, "block signed by same key twice: ${key}", ("key", *res.first));
       }
 
@@ -46,12 +48,90 @@ namespace detail {
                  ("signing_keys", keys)("authority", valid_block_signing_authority));
    }
 
+   static void validate_finalizers(const finalizer_policy& policy, const auto& enabled) {
+      policy.validate(enabled(builtin_protocol_feature_t::mldsa87_finality),
+                      enabled(builtin_protocol_feature_t::falcon1024_finality),
+                      enabled(builtin_protocol_feature_t::mldsa65_finality),
+                      enabled(builtin_protocol_feature_t::falcon512_finality));
+   }
+
+   static void validate_producers(const proposer_policy& policy, const auto& enabled) {
+      for (const auto& producer : policy.proposer_schedule.producers) {
+         producer.for_each_key([&](const public_key_type& key) {
+            EOS_ASSERT(key.which() <= fc::crypto::mldsa87::type_index, unactivated_key_type,
+                       "Unsupported block signing algorithm");
+            EOS_ASSERT(key.which() != fc::crypto::mldsa87::type_index ||
+                       enabled(builtin_protocol_feature_t::mldsa87_block_signatures),
+                       unactivated_key_type, "ML-DSA-87 producer keys require MLDSA87_BLOCK_SIGNATURES");
+         });
+      }
+   }
+
+   void validate_restored_policies(const block_header_state& state,
+                                   const std::function<bool(builtin_protocol_feature_t)>& enabled) {
+      // Restored policies bypass the block extension checks. Leave historical
+      // BLS-only policies unchanged, including those preceding PQ activation.
+      const auto check = [&](const finalizer_policy_ptr& policy) {
+         EOS_ASSERT(policy, snapshot_exception, "Missing finalizer policy");
+         if (std::any_of(policy->finalizers.begin(), policy->finalizers.end(),
+                         [](const auto& f) { return f.public_key.is_pq(); }))
+            validate_finalizers(*policy, enabled);
+      };
+      check(state.active_finalizer_policy);
+      if (state.pending_finalizer_policy)
+         check(state.pending_finalizer_policy->second);
+      for (const auto& proposal : state.proposed_finalizer_policies)
+         check(proposal.second);
+      if (state.latest_qc_claim_block_active_finalizer_policy)
+         check(state.latest_qc_claim_block_active_finalizer_policy);
+
+      for (const auto& policy : {state.active_proposer_policy, state.latest_pending_proposer_policy,
+                                 state.latest_proposed_proposer_policy}) {
+         if (policy)
+            validate_producers(*policy, enabled);
+      }
+   }
+
    // EOS_ASSERTs if signature does not validate
-   inline bool verify_block_sig(const block_header_state& prev, const signed_block_ptr& block, bool skip_validate_signee) {
+   inline bool verify_block_sig(const block_header_state& prev, const signed_block_ptr& block,
+                                const protocol_feature_set& pfs, bool skip_validate_signee,
+                                const chain_id_type& chain_id) {
+      const auto header_exts = block->validate_and_extract_header_extensions();
+      const auto policy_feature_enabled = [&](builtin_protocol_feature_t feature) {
+         if (detail::is_builtin_activated(prev.activated_protocol_features, pfs, feature))
+            return true;
+         const auto digest = pfs.get_builtin_digest(feature);
+         const auto& activations = detail::get_new_protocol_feature_activations(header_exts);
+         return digest && std::find(activations.begin(), activations.end(), *digest) != activations.end();
+      };
+      if (auto it = header_exts.find(finality_extension::extension_id()); it != header_exts.end()) {
+         const auto& ext = std::get<finality_extension>(it->second);
+         if (ext.new_finalizer_policy_diff) {
+            auto policy = prev.get_last_proposed_finalizer_policy().apply_diff(*ext.new_finalizer_policy_diff);
+            validate_finalizers(policy, policy_feature_enabled);
+         }
+         if (ext.new_proposer_policy_diff) {
+            auto policy = prev.get_last_proposed_proposer_policy().apply_diff(*ext.new_proposer_policy_diff);
+            validate_producers(policy, policy_feature_enabled);
+         }
+      }
+
+      auto sigs = detail::extract_additional_signatures(block);
+      const auto check_type = [&](const signature_type& sig) {
+         EOS_ASSERT(sig.which() <= fc::crypto::mldsa87::type_index, unactivated_signature_type,
+                    "Unsupported block signing algorithm");
+         EOS_ASSERT(sig.which() != fc::crypto::mldsa87::type_index ||
+                    detail::is_builtin_activated(prev.activated_protocol_features, pfs,
+                                                 builtin_protocol_feature_t::mldsa87_block_signatures),
+                    unactivated_signature_type, "ML-DSA-87 block signature requires MLDSA87_BLOCK_SIGNATURES");
+      };
+      check_type(block->producer_signature);
+      for (const auto& sig : sigs)
+         check_type(sig);
+
       if (!skip_validate_signee) {
-         auto sigs = detail::extract_additional_signatures(block);
          const auto& valid_block_signing_authority = prev.get_producer_for_block_at(block->timestamp).authority;
-         verify_signee(block->producer_signature, block->calculate_id(), sigs, valid_block_signing_authority);
+         verify_signee(block->producer_signature, block->calculate_id(), sigs, valid_block_signing_authority, chain_id);
       }
       return true;
    };
@@ -69,7 +149,8 @@ namespace detail {
    }
 
    void sign(signed_block& block, const block_id_type& block_id,
-             const signer_callback_type& signer, const block_signing_authority& valid_block_signing_authority) {
+             const signer_callback_type& signer, const block_signing_authority& valid_block_signing_authority,
+             const chain_id_type& chain_id) {
       auto sigs = signer(block_id);
 
       EOS_ASSERT(!sigs.empty(), no_block_signatures, "Signer returned no signatures");
@@ -77,7 +158,7 @@ namespace detail {
       // last is producer signature, rest are additional signatures to inject in the block extension
       sigs.pop_back();
 
-      verify_signee(block.producer_signature, block_id, sigs, valid_block_signing_authority);
+      verify_signee(block.producer_signature, block_id, sigs, valid_block_signing_authority, chain_id);
       inject_additional_signatures(block, sigs);
    }
 
@@ -87,8 +168,8 @@ using namespace eosio::chain::detail;
 
 // ASSUMPTION FROM controller_impl::apply_block = all untrusted blocks will have their signatures pre-validated here
 block_state::block_state(const block_header_state& prev, signed_block_ptr b, const protocol_feature_set& pfs,
-                         const validator_t& validator, bool skip_validate_signee)
-   : block_header_state((verify_block_sig(prev, b, skip_validate_signee), prev.next(*b, validator)))
+                         const validator_t& validator, bool skip_validate_signee, const chain_id_type& chain_id)
+   : block_header_state((verify_block_sig(prev, b, pfs, skip_validate_signee, chain_id), prev.next(*b, validator)))
    , block(std::move(b))
    , strong_digest(compute_finality_digest())
    , weak_digest(create_weak_digest(strong_digest))
@@ -103,7 +184,8 @@ block_state::block_state(const block_header_state&                bhs,
                          const std::optional<qc_t>&               qc,
                          const signer_callback_type&              signer,
                          const block_signing_authority&           valid_block_signing_authority,
-                         const digest_type&                       action_mroot)
+                         const digest_type&                       action_mroot,
+                         const chain_id_type&                     chain_id)
    : block_header_state(bhs)
    , block()
    , strong_digest(compute_finality_digest())
@@ -123,7 +205,7 @@ block_state::block_state(const block_header_state&                bhs,
                         quorum_certificate_extension::extension_id(), fc::raw::pack( *qc ));
    }
 
-   sign(*new_block, block_id, signer, valid_block_signing_authority);
+   sign(*new_block, block_id, signer, valid_block_signing_authority, chain_id);
 
    block = std::move(new_block);
 }
@@ -145,6 +227,7 @@ block_state_ptr block_state::create_if_genesis_block(const block_state_legacy& b
    finality_extension f_ext = bsp.header.extract_header_extension<finality_extension>();
    assert(f_ext.new_finalizer_policy_diff); // required by transition mechanism
    result.active_finalizer_policy = std::make_shared<finalizer_policy>(finalizer_policy{}.apply_diff(std::move(*f_ext.new_finalizer_policy_diff)));
+   result.active_finalizer_policy->validate(false);
 
    result.core = finality_core::create_core_for_genesis_block(bsp.id(), bsp.timestamp());
 
@@ -255,20 +338,20 @@ void block_state::set_trxs_metas( deque<transaction_metadata_ptr>&& trxs_metas, 
 }
 
 // Called from vote threads
-aggregate_vote_result_t block_state::aggregate_vote(uint32_t connection_id, const vote_message& vote) {
+aggregate_vote_result_t block_state::aggregate_vote(uint32_t connection_id, const vote_message& vote, const digest_type& chain_id) {
    auto finalizer_digest = vote.strong ? strong_digest.to_uint8_span() : std::span<const uint8_t>(weak_digest);
-   return aggregating_qc.aggregate_vote(connection_id, vote, block_id, finalizer_digest);
+   return aggregating_qc.aggregate_vote(connection_id, vote, block_id, finalizer_digest, chain_id);
 }
 
 // Only used for testing
-vote_status_t block_state::has_voted(const bls_public_key& key) const {
+vote_status_t block_state::has_voted(const finalizer_public_key& key) const {
    return aggregating_qc.has_voted(key);
 }
 
 // Called from net threads
-void block_state::verify_qc_signatures(const qc_t& qc) const {
+void block_state::verify_qc_signatures(const qc_t& qc, const digest_type& chain_id) const {
    finalizer_policies_t policies = get_finalizer_policies(qc.block_num); // get policies active at claimed block number
-   qc.verify_signatures(policies);
+   qc.verify_signatures(policies, chain_id);
 }
 
 // Called from net threads
@@ -277,10 +360,10 @@ void block_state::verify_qc_basic(const qc_t& qc) const {
    qc.verify_basic(policies);
 }
 
-void block_state::verify_qc(const qc_t& qc) const {
+void block_state::verify_qc(const qc_t& qc, const digest_type& chain_id) const {
    finalizer_policies_t policies = get_finalizer_policies(qc.block_num); // get policies active at claimed block number
    qc.verify_basic(policies);
-   qc.verify_signatures(policies);
+   qc.verify_signatures(policies, chain_id);
 }
 
 qc_claim_t block_state::extract_qc_claim() const {

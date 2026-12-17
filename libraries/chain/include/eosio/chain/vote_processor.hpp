@@ -18,9 +18,10 @@ namespace eosio::chain {
  * Process votes in a dedicated thread pool.
  */
 class vote_processor_t {
-   // Even 3000 vote structs are less than 1MB per connection.
-   // 2500 should never be reached unless a specific connection is sending garbage.
+   // Bound both legacy and larger PQ votes before queueing work or retaining unknown blocks.
    static constexpr size_t max_votes_per_connection = 2500;
+   static constexpr size_t max_pq_votes_per_connection = 512;
+   static constexpr size_t max_queued_votes = 4096;
    // If we have not processed a vote in this amount of time, give up on it.
    static constexpr fc::microseconds too_old = fc::seconds(5);
 
@@ -50,9 +51,11 @@ class vote_processor_t {
 
    emit_vote_signal_func_t      emit_vote_signal_func;
    fetch_block_func_t           fetch_block_func;
+   digest_type                 chain_id;
 
    std::mutex                   mtx;
    vote_index_type              index;
+   size_t                       retained_votes{0}; // includes votes temporarily removed while looking up blocks
    block_state_ptr              last_bsp;
    //               connection, count of messages
    std::unordered_map<uint32_t, uint16_t> num_messages;
@@ -78,13 +81,17 @@ private:
    // called with locked mtx
    void remove_connection(uint32_t connection_id) {
       auto& idx = index.get<by_connection>();
+      const auto size = index.size();
       idx.erase(idx.lower_bound(connection_id), idx.upper_bound(connection_id));
+      retained_votes -= size - index.size();
    }
 
    // called with locked mtx
    void remove_before_lib() {
       auto& idx = index.get<by_block_num>();
+      const auto size = index.size();
       idx.erase(idx.lower_bound(lib.load()), idx.end()); // descending
+      retained_votes -= size - index.size();
       // don't decrement num_messages as too many before lib should be considered an error
    }
 
@@ -92,7 +99,9 @@ private:
    void remove_too_old() {
       auto& idx = index.get<by_last_received>();
       fc::time_point vote_too_old = fc::time_point::now() - too_old;
+      const auto size = index.size();
       idx.erase(idx.lower_bound(fc::time_point::min()), idx.upper_bound(vote_too_old));
+      retained_votes -= size - index.size();
       // don't decrement num_messages as too many that are too old should be considered an error
    }
 
@@ -101,7 +110,10 @@ private:
       fc::time_point now = fc::time_point::now();
       remove_before_lib();
       remove_too_old();
-      index.insert(vote{.connection_id = connection_id, .received = now, .msg = msg});
+      if (retained_votes < max_queued_votes) {
+         index.insert(vote{.connection_id = connection_id, .received = now, .msg = msg});
+         ++retained_votes;
+      }
    }
 
    // called with locked mtx, returns with a locked mutex
@@ -113,17 +125,20 @@ private:
       auto& idx = index.get<by_last_received>();
       std::vector<vote> unprocessed;
       for (auto i = idx.begin(); i != idx.end();) {
-         if (stopped)
+         if (stopped) {
+            retained_votes -= unprocessed.size();
             return;
+         }
          vote v = std::move(*i);
          idx.erase(i);
          auto bsp = get_block(v.msg->block_id, g);
          // g is unlocked
          if (bsp) {
-            aggregate_vote_result_t r = bsp->aggregate_vote(v.connection_id, *v.msg);
+            aggregate_vote_result_t r = bsp->aggregate_vote(v.connection_id, *v.msg, chain_id);
             emit(v.connection_id, r.result, v.msg, r.active_authority, r.pending_authority);
 
             g.lock();
+            --retained_votes;
             if (auto& num = num_messages[v.connection_id]; num != 0)
                --num;
          } else {
@@ -158,9 +173,11 @@ private:
    }
 
 public:
-   explicit vote_processor_t(emit_vote_signal_func_t&& emit_vote_signal, fetch_block_func_t&& get_block)
+   explicit vote_processor_t(emit_vote_signal_func_t&& emit_vote_signal, fetch_block_func_t&& get_block,
+                              const digest_type& chain_id = {})
       : emit_vote_signal_func(std::move(emit_vote_signal))
       , fetch_block_func(std::move(get_block))
+      , chain_id(chain_id)
    {
       assert(emit_vote_signal_func);
       assert(fetch_block_func);
@@ -213,7 +230,11 @@ public:
       block_num_type msg_block_num = block_header::num_from_id(msg->block_id);
       if (msg_block_num <= lib.load(std::memory_order_relaxed))
          return;
-      ++queued_votes;
+      if (queued_votes.fetch_add(1, std::memory_order_relaxed) >= max_queued_votes) {
+         --queued_votes;
+         emit(connection_id, vote_result_t::max_exceeded, msg, {}, {});
+         return;
+      }
 
       auto process_vote =  [this, connection_id, msg] {
          if (stopped)
@@ -224,14 +245,15 @@ public:
          std::unique_lock g(mtx);
          if (num_queued_votes == 0 && index.empty()) // caught up, clear num_messages
             num_messages.clear();
-         if (auto& num_msgs = ++num_messages[connection_id]; num_msgs > max_votes_per_connection) {
+         const auto limit = msg->finalizer_key.is_pq() ? max_pq_votes_per_connection : max_votes_per_connection;
+         if (auto& num_msgs = ++num_messages[connection_id]; num_msgs > limit) {
             remove_connection(connection_id);
             g.unlock();
             // drop, too many from this connection to process, consider connection invalid
             // don't clear num_messages[connection_id] so we keep reporting max_exceeded until index is drained
 
             ilog("Exceeded max votes per connection ${n} > ${max} for ${c}",
-                 ("n", num_msgs)("max", max_votes_per_connection)("c", connection_id));
+                 ("n", num_msgs)("max", limit)("c", connection_id));
             emit(connection_id, vote_result_t::max_exceeded, msg, {}, {});
          } else {
             block_state_ptr bsp = get_block(msg->block_id, g);
@@ -242,7 +264,7 @@ public:
                g.lock();
                queue_for_later(connection_id, msg);
             } else {
-               aggregate_vote_result_t r = bsp->aggregate_vote(connection_id, *msg);
+               aggregate_vote_result_t r = bsp->aggregate_vote(connection_id, *msg, chain_id);
                emit(connection_id, r.result, msg, r.active_authority, r.pending_authority);
 
                g.lock();

@@ -33,6 +33,9 @@ namespace fc { namespace crypto {
 
          public_key     get_public_key() const;
          signature      sign( const sha256& digest, bool require_canonical = true ) const;
+         signature      sign_with_context( const sha256& digest, std::span<const uint8_t> context ) const;
+         std::vector<uint8_t> sign_raw( std::span<const uint8_t> message, std::span<const uint8_t> context ) const;
+         size_t         which() const { return _storage.index(); }
          sha512         generate_shared_secret( const public_key& pub ) const;
 
          template< typename KeyType = ecc::private_key_shim >

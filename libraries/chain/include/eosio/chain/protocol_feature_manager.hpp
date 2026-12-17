@@ -44,6 +44,11 @@ enum class builtin_protocol_feature_t : uint32_t {
    falcon1024_auth = 500009,
    mldsa65_auth = 500010,
    falcon512_auth = 500011,
+   mldsa87_finality = 500002,
+   mldsa87_block_signatures = 500003,
+   falcon1024_finality = 500008,
+   mldsa65_finality = 500012,
+   falcon512_finality = 500013,
 };
 
 struct protocol_feature_subjective_restrictions {

@@ -2315,4 +2315,105 @@ BOOST_AUTO_TEST_CASE_TEMPLATE(set_finalizers_test, T, testers) { try {
                        c.error("alice does not have permission to call this API"));
 } FC_LOG_AND_RETHROW() }
 
+BOOST_AUTO_TEST_CASE_TEMPLATE(pq_authorization_feature_dependencies, T, testers) { try {
+   T c( setup_policy::preactivate_feature_and_new_bios );
+   const auto& pfm = c.control->get_protocol_feature_manager();
+   c.preactivate_builtin_protocol_features( {builtin_protocol_feature_t::mldsa87_auth} );
+   c.produce_block();
+
+   // Request the raw digest first so the tester cannot supply dependencies.
+   for( const auto& [dependency, feature] : {
+         std::pair{builtin_protocol_feature_t::falcon1024_auth, builtin_protocol_feature_t::mldsa65_auth},
+         std::pair{builtin_protocol_feature_t::mldsa65_auth, builtin_protocol_feature_t::falcon512_auth}} ) {
+      const auto digest = pfm.get_builtin_digest( feature );
+      BOOST_REQUIRE( digest );
+      BOOST_REQUIRE_EXCEPTION( c.preactivate_protocol_features( {*digest} ), protocol_feature_exception,
+                               fc_exception_message_starts_with("not all dependencies of protocol feature with digest") );
+      c.preactivate_builtin_protocol_features( {dependency} );
+      c.produce_block();
+      BOOST_CHECK( c.control->is_builtin_activated(dependency) );
+   }
+   c.preactivate_builtin_protocol_features( {builtin_protocol_feature_t::falcon512_auth} );
+   c.produce_block();
+   BOOST_CHECK( c.control->is_builtin_activated(builtin_protocol_feature_t::falcon512_auth) );
+   BOOST_CHECK( !c.control->is_builtin_activated(builtin_protocol_feature_t::savanna) );
+} FC_LOG_AND_RETHROW() }
+
+template<typename T>
+static void check_finality_feature_gate( builtin_protocol_feature_t feature, const std::string& intrinsic ) {
+   T c( setup_policy::preactivate_feature_and_new_bios );
+   const auto& pfm = c.control->get_protocol_feature_manager();
+   const auto digest = pfm.get_builtin_digest( feature );
+   BOOST_REQUIRE( digest );
+   BOOST_REQUIRE_EXCEPTION( c.preactivate_protocol_features( {*digest} ), protocol_feature_exception,
+                            fc_exception_message_starts_with("not all dependencies of protocol feature with digest") );
+
+   c.preactivate_savanna_protocol_features();
+   c.produce_block();
+
+   const std::string import_proof_wast = R"=====(
+   (module
+      (import "env" ")=====" + intrinsic + R"=====(" (func $verify (param i64 i32 i32 i32 i32) (result i32)))
+      (memory 1)
+      (func (export "apply") (param i64 i64 i64)
+         (drop (call $verify (i64.const 0) (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0)))
+      )
+   )
+   )=====";
+
+   BOOST_CHECK_EXCEPTION( c.set_code( config::system_account_name, import_proof_wast.c_str() ),
+                          wasm_exception, fc_exception_message_is( "env." + intrinsic + " unresolveable" ) );
+
+   // ML-DSA-87 alone retains a dependency on its account feature.
+   const bool needs_auth = feature == builtin_protocol_feature_t::mldsa87_finality;
+   if( needs_auth ) {
+      BOOST_REQUIRE_EXCEPTION( c.preactivate_protocol_features( {*digest} ), protocol_feature_exception,
+                               fc_exception_message_starts_with("not all dependencies of protocol feature with digest") );
+      c.preactivate_builtin_protocol_features( {builtin_protocol_feature_t::mldsa87_auth} );
+      c.produce_block();
+   }
+   c.preactivate_protocol_features( {*digest} );
+   c.produce_block();
+   BOOST_CHECK( c.control->is_builtin_activated(feature) );
+   BOOST_CHECK( c.control->is_builtin_activated(builtin_protocol_feature_t::mldsa87_auth) == needs_auth );
+   BOOST_CHECK( c.control->is_builtin_activated(builtin_protocol_feature_t::mldsa87_finality) == needs_auth );
+   BOOST_CHECK( !c.control->is_builtin_activated(builtin_protocol_feature_t::falcon1024_auth) );
+   BOOST_CHECK( !c.control->is_builtin_activated(builtin_protocol_feature_t::mldsa65_auth) );
+   BOOST_CHECK( !c.control->is_builtin_activated(builtin_protocol_feature_t::falcon512_auth) );
+   BOOST_CHECK_NO_THROW( c.set_code( config::system_account_name, import_proof_wast.c_str() ) );
+}
+
+BOOST_AUTO_TEST_CASE_TEMPLATE(mldsa87_finality_feature_gate, T, testers) { try {
+   check_finality_feature_gate<T>( builtin_protocol_feature_t::mldsa87_finality, "verify_mldsa87_finalizer_key" );
+} FC_LOG_AND_RETHROW() }
+
+BOOST_AUTO_TEST_CASE_TEMPLATE(falcon1024_finality_feature_gate, T, testers) { try {
+   check_finality_feature_gate<T>( builtin_protocol_feature_t::falcon1024_finality, "verify_falcon1024_finalizer_key" );
+} FC_LOG_AND_RETHROW() }
+
+BOOST_AUTO_TEST_CASE_TEMPLATE(mldsa65_finality_feature_gate, T, testers) { try {
+   check_finality_feature_gate<T>( builtin_protocol_feature_t::mldsa65_finality, "verify_mldsa65_finalizer_key" );
+} FC_LOG_AND_RETHROW() }
+
+BOOST_AUTO_TEST_CASE_TEMPLATE(falcon512_finality_feature_gate, T, testers) { try {
+   check_finality_feature_gate<T>( builtin_protocol_feature_t::falcon512_finality, "verify_falcon512_finalizer_key" );
+} FC_LOG_AND_RETHROW() }
+
+BOOST_AUTO_TEST_CASE_TEMPLATE(pq_bios_requires_all_finalizer_imports, T, testers) { try {
+   T c( setup_policy::preactivate_feature_and_new_bios );
+   c.preactivate_savanna_protocol_features();
+   c.produce_block();
+   c.preactivate_builtin_protocol_features( {builtin_protocol_feature_t::mldsa87_finality,
+                                            builtin_protocol_feature_t::falcon1024_finality,
+                                            builtin_protocol_feature_t::mldsa65_finality} );
+   c.produce_block();
+   BOOST_CHECK_EXCEPTION( c.set_code( config::system_account_name, contracts::eosio_bios_wasm() ),
+                          wasm_exception, fc_exception_message_is( "env.verify_falcon512_finalizer_key unresolveable" ) );
+   c.preactivate_builtin_protocol_features( {builtin_protocol_feature_t::falcon512_finality} );
+   c.produce_block();
+   BOOST_CHECK_NO_THROW( c.set_code( config::system_account_name, contracts::eosio_bios_wasm() ) );
+   BOOST_CHECK( !c.control->is_builtin_activated(builtin_protocol_feature_t::mldsa87_block_signatures) );
+   BOOST_CHECK( !c.control->is_builtin_activated(builtin_protocol_feature_t::falcon512_auth) );
+} FC_LOG_AND_RETHROW() }
+
 BOOST_AUTO_TEST_SUITE_END()

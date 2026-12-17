@@ -1,8 +1,11 @@
 #include <eosio/chain/global_property_object.hpp>
 #include <eosio/chain/authorization_manager.hpp>
+#include <eosio/chain/block_header_state_utils.hpp>
+#include <eosio/chain/block_signature.hpp>
 #include <eosio/testing/tester.hpp>
 
 #include <boost/test/unit_test.hpp>
+#include <contracts.hpp>
 
 using namespace eosio::testing;
 using namespace eosio::chain;
@@ -16,6 +19,29 @@ namespace {
 inline account_name get_expected_producer(const vector<producer_authority>& schedule, block_timestamp_type t) {
    const auto& index = (t.slot % (schedule.size() * config::producer_repetitions)) / config::producer_repetitions;
    return schedule.at(index).producer_name;
+};
+
+struct pre_pq_consensus_tester : validating_tester {
+   pre_pq_consensus_tester()
+      : validating_tester({}, nullptr, setup_policy::preactivate_feature_and_new_bios) {
+      preactivate_savanna_protocol_features();
+      produce_block();
+      preactivate_builtin_protocol_features({builtin_protocol_feature_t::mldsa87_auth});
+      produce_block();
+      set_code(config::system_account_name, contracts::before_pq_consensus_eosio_bios_wasm());
+      set_abi(config::system_account_name, contracts::before_pq_consensus_eosio_bios_abi());
+      finalizer_keys keys(*this, 1u, 1u);
+      keys.activate_savanna(0u);
+   }
+
+   void push_blocks_to(base_tester& other) const {
+      for (auto num = other.head().block_num() + 1; num <= head().block_num(); ++num) {
+         const auto block = control->fetch_block_by_number(num);
+         BOOST_REQUIRE(block);
+         other.push_block(block);
+      }
+      BOOST_REQUIRE(other.head().id() == head().id());
+   }
 };
 
 } // anonymous namespace
@@ -583,6 +609,127 @@ BOOST_FIXTURE_TEST_CASE( policy_transition_corner_case_test, validating_tester )
    BOOST_CHECK_EQUAL(b->producer, "alice"_n);
    BOOST_CHECK_EQUAL(control->active_producers().version, 1u);
    BOOST_CHECK_EQUAL(compare_schedules(alice_sch, control->active_producers()), true);
+} FC_LOG_AND_RETHROW()
+
+BOOST_AUTO_TEST_CASE( unsupported_pq_producer_keys ) try {
+   tester chain;
+   const auto digest = digest_type::hash(std::string("PQ account signature"));
+
+   // Account and finality activation do not enable a block signing algorithm.
+   for (const auto& key : {private_key_type::generate_falcon1024(), private_key_type::generate_mldsa65(),
+                           private_key_type::generate_falcon512()}) {
+      const vector<producer_authority> schedule = {
+         producer_authority{"eosio"_n, block_signing_authority_v0{1, {{key.get_public_key(), 1}}}}
+      };
+      BOOST_CHECK_THROW(chain.set_producer_schedule(schedule), unactivated_key_type);
+      BOOST_CHECK_THROW(sign_block_digest(key, digest, chain.get_chain_id()), unactivated_key_type);
+      BOOST_CHECK_THROW(recover_block_signing_key(key.sign(digest), digest, chain.get_chain_id()), unactivated_signature_type);
+   }
+} FC_LOG_AND_RETHROW()
+
+BOOST_AUTO_TEST_CASE( mldsa87_producer_feature_gate ) try {
+   pre_pq_consensus_tester chain;
+   const auto key = private_key_type::generate_mldsa87();
+   const vector<producer_authority> schedule = {
+      producer_authority{"eosio"_n, block_signing_authority_v0{1, {{key.get_public_key(), 1}}}}
+   };
+
+   BOOST_CHECK_THROW(chain.set_producer_schedule(schedule), unactivated_key_type);
+   chain.preactivate_builtin_protocol_features({builtin_protocol_feature_t::mldsa87_finality});
+   chain.produce_block();
+   BOOST_CHECK(!chain.control->is_builtin_activated(builtin_protocol_feature_t::mldsa87_block_signatures));
+   BOOST_CHECK_THROW(chain.set_producer_schedule(schedule), unactivated_key_type);
+
+   chain.preactivate_builtin_protocol_features({builtin_protocol_feature_t::mldsa87_block_signatures});
+   chain.produce_block();
+   chain.block_signing_private_keys.emplace(key.get_public_key(), key);
+   chain.set_producer_schedule(schedule);
+   chain.produce_blocks(3 * config::producer_repetitions);
+   BOOST_CHECK_EQUAL(chain.head().block()->producer_signature.which(), fc::crypto::mldsa87::type_index);
+   BOOST_CHECK(chain.validate());
+
+   legacy_validating_tester legacy;
+   legacy.preactivate_builtin_protocol_features({builtin_protocol_feature_t::mldsa87_block_signatures});
+   legacy.produce_block();
+   BOOST_CHECK_THROW(legacy.set_producer_schedule(schedule), unactivated_key_type);
+} FC_LOG_AND_RETHROW()
+
+BOOST_AUTO_TEST_CASE( mldsa87_block_signatures_before_activation ) try {
+   pre_pq_consensus_tester main;
+   tester remote(setup_policy::none);
+   main.push_blocks_to(remote);
+   const auto block = remote.produce_block();
+   const auto key = private_key_type::generate_mldsa87();
+   const auto signature = sign_block_digest(key, block->calculate_id(), main.get_chain_id());
+
+   auto main_signature = std::make_shared<signed_block>(block->clone());
+   main_signature->producer_signature = signature;
+   BOOST_CHECK_THROW(main.push_block(main_signature), unactivated_signature_type);
+
+   auto additional_signature = std::make_shared<signed_block>(block->clone());
+   emplace_extension(additional_signature->block_extensions, additional_block_signatures_extension::extension_id(),
+                     fc::raw::pack(vector<signature_type>{signature}));
+   BOOST_CHECK_THROW(main.push_block(additional_signature), unactivated_signature_type);
+   BOOST_CHECK_NO_THROW(main.push_block(block));
+   main.validate_push_block(block);
+} FC_LOG_AND_RETHROW()
+
+BOOST_AUTO_TEST_CASE( mldsa87_block_signature_authority ) try {
+   pre_pq_consensus_tester main;
+   const auto first = private_key_type::generate_mldsa87();
+   const auto second = private_key_type::generate_mldsa87();
+   const vector<producer_authority> schedule = {
+      producer_authority{"eosio"_n, block_signing_authority_v0{2, {{first.get_public_key(), 1}, {second.get_public_key(), 1}}}}
+   };
+
+   main.preactivate_builtin_protocol_features({builtin_protocol_feature_t::mldsa87_block_signatures});
+   main.produce_block();
+   BOOST_CHECK(!main.control->is_builtin_activated(builtin_protocol_feature_t::mldsa87_finality));
+   main.block_signing_private_keys.emplace(first.get_public_key(), first);
+   main.block_signing_private_keys.emplace(second.get_public_key(), second);
+   main.set_producer_schedule(schedule);
+   main.produce_blocks(3 * config::producer_repetitions);
+
+   tester remote(setup_policy::none);
+   main.push_blocks_to(remote);
+   remote.block_signing_private_keys = main.block_signing_private_keys;
+   const auto block = remote.produce_block();
+   const auto signatures = eosio::chain::detail::extract_additional_signatures(block);
+   BOOST_REQUIRE_EQUAL(signatures.size(), 1u);
+   BOOST_CHECK_EQUAL(block->producer_signature.which(), fc::crypto::mldsa87::type_index);
+   BOOST_CHECK_EQUAL(signatures.front().which(), fc::crypto::mldsa87::type_index);
+
+   const auto replace_additional = [&](vector<signature_type> replacement) {
+      auto changed = std::make_shared<signed_block>(block->clone());
+      std::erase_if(changed->block_extensions, [](const auto& extension) {
+         return extension.first == additional_block_signatures_extension::extension_id();
+      });
+      if (!replacement.empty())
+         emplace_extension(changed->block_extensions, additional_block_signatures_extension::extension_id(),
+                           fc::raw::pack(replacement));
+      return changed;
+   };
+
+   BOOST_CHECK_THROW(main.push_block(replace_additional({block->producer_signature})), wrong_signing_key);
+   BOOST_CHECK_THROW(main.push_block(replace_additional({})), wrong_signing_key);
+
+   auto wrong_context = std::make_shared<signed_block>(block->clone());
+   const auto main_key = recover_block_signing_key(block->producer_signature, block->calculate_id(), main.get_chain_id());
+   const auto& signer = main.block_signing_private_keys.at(main_key);
+   wrong_context->producer_signature = signer.sign(mldsa87_block_signing_digest(main.get_chain_id(), block->calculate_id()));
+   BOOST_CHECK_THROW(main.push_block(wrong_context), fc::exception);
+
+   auto wrong_chain = std::make_shared<signed_block>(block->clone());
+   const auto other_chain_id = fc::variant(digest_type::hash("another chain").str()).as<chain_id_type>();
+   wrong_chain->producer_signature = sign_block_digest(signer, block->calculate_id(), other_chain_id);
+   BOOST_CHECK_THROW(main.push_block(wrong_chain), fc::exception);
+
+   auto unexpected_key = std::make_shared<signed_block>(block->clone());
+   unexpected_key->producer_signature = sign_block_digest(private_key_type::generate_mldsa87(), block->calculate_id(), main.get_chain_id());
+   BOOST_CHECK_THROW(main.push_block(unexpected_key), wrong_signing_key);
+   BOOST_CHECK_NO_THROW(main.push_block(block));
+   main.validate_push_block(block);
+   BOOST_CHECK(main.validate());
 } FC_LOG_AND_RETHROW()
 
 BOOST_AUTO_TEST_SUITE_END()

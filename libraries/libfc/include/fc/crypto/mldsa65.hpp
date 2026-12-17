@@ -16,6 +16,8 @@ constexpr size_t public_key_size = parameters::public_key_size;
 constexpr size_t private_key_seed_size = parameters::private_key_seed_size;
 constexpr size_t signature_size = parameters::signature_size;
 inline constexpr auto& signature_context = parameters::signature_context;
+constexpr uint8_t finality_signature_context[] = "Antelope-MLDSA65-Finality-v1";
+constexpr uint8_t finalizer_pop_context[] = "Antelope-MLDSA65-Finalizer-PoP-v1";
 
 constexpr const char* type_prefix = "MLDSA65";
 constexpr const char* public_key_prefix = "PUB_MLDSA65_";

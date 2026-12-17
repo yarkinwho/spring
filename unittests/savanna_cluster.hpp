@@ -5,6 +5,7 @@
 #include <fc/crypto/bls_private_key.hpp>
 
 #include <eosio/testing/tester.hpp>
+#include <contracts.hpp>
 #include <ranges>
 
 #include <boost/unordered/unordered_flat_map.hpp>
@@ -350,6 +351,7 @@ namespace savanna_cluster {
    struct cluster_config {
       bool   transition_to_savanna = true;
       size_t num_nodes = 4;
+      bool   use_legacy_setup = false;
    };
 
    // ---------------------------------------------------------------------------------------
@@ -380,7 +382,22 @@ namespace savanna_cluster {
          assert(_num_nodes > 3); // cluster should have a minimum of 4 nodes (quorum = 3)
 
          _nodes.reserve(_num_nodes);
-         _nodes.emplace_back(0, *this, setup_policy::full_except_do_not_transition_to_savanna);
+         _nodes.emplace_back(0, *this, cfg.use_legacy_setup ? setup_policy::preactivate_feature_and_new_bios :
+                                                          setup_policy::full_except_do_not_transition_to_savanna);
+         if (cfg.use_legacy_setup) {
+            // Preserve the original feature set and BIOS for reference block ID comparisons.
+            auto& node = _nodes[0];
+            std::vector<builtin_protocol_feature_t> features;
+            for (const auto& [feature, spec] : eosio::chain::builtin_protocol_feature_codenames) {
+               if (feature <= builtin_protocol_feature_t::savanna)
+                  features.push_back(feature);
+            }
+            std::sort(features.begin(), features.end());
+            node.preactivate_builtin_protocol_features(features);
+            node.produce_block();
+            node.set_code(config::system_account_name, eosio::testing::contracts::before_pq_migration_eosio_bios_wasm());
+            node.set_abi(config::system_account_name, eosio::testing::contracts::before_pq_migration_eosio_bios_abi());
+         }
          for (size_t i=1; i<_num_nodes; ++i)
             _nodes.emplace_back(i, *this);
 

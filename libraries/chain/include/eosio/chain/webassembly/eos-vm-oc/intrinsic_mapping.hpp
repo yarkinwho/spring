@@ -279,7 +279,11 @@ inline constexpr auto get_intrinsic_table() {
       "env.bls_fp_mul",
       "env.bls_fp_exp",
       "env.set_finalizers",
-      "eosvmoc_internal.check_memcpy_params"
+      "eosvmoc_internal.check_memcpy_params",
+      "env.verify_mldsa87_finalizer_key",
+      "env.verify_falcon1024_finalizer_key",
+      "env.verify_mldsa65_finalizer_key",
+      "env.verify_falcon512_finalizer_key"
    );
 }
 inline constexpr std::size_t find_intrinsic_index(std::string_view hf) {

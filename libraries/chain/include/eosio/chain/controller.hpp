@@ -327,6 +327,20 @@ namespace eosio::chain {
          finalizer_policy_ptr   head_active_finalizer_policy()const; // returns nullptr pre-savanna
          finalizer_policy_ptr   head_pending_finalizer_policy()const; // returns nullptr pre-savanna
 
+         struct finalizer_state {
+            block_id_type             block_id;
+            block_num_type            block_num = 0;
+            std::optional<digest_type> finality_digest;
+            finalizer_policy_ptr      active_policy;
+            finalizer_policy_ptr      pending_policy;
+            std::optional<block_num_type> pending_policy_block_num;
+            std::vector<std::pair<block_num_type, finalizer_policy_ptr>> proposed_policies;
+         };
+
+         // Returns the applied head by default, or retained fork state for an exact block ID.
+         // Historical states pruned from the fork database are not reconstructed from block logs.
+         std::optional<finalizer_state> get_finalizer_state(std::optional<block_id_type> id = std::nullopt)const;
+
          /// Return the vote metrics for qc.block_num
          /// thread-safe
          /// @param id the block which contains the qc
@@ -493,7 +507,7 @@ namespace eosio::chain {
       void set_node_finalizer_keys(const bls_pub_priv_key_map_t& finalizer_keys);
 
       // is the bls key a registered finalizer key of this node, thread safe
-      bool is_node_finalizer_key(const bls_public_key& key) const;
+      bool is_node_finalizer_key(const finalizer_public_key& key) const;
 
       void register_update_produced_block_metrics(std::function<void(produced_block_metrics)>&&);
       void register_update_speculative_block_metrics(std::function<void(speculative_block_metrics)>&&);

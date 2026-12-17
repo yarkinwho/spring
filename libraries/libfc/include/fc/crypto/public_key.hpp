@@ -57,6 +57,8 @@ namespace fc { namespace crypto {
          public_key& operator= (const public_key& ) = default;
 
          public_key( const signature& c, const sha256& digest, bool check_canonical = true );
+         static public_key recover_with_context( const signature& c, const sha256& digest,
+                                                 std::span<const uint8_t> context );
 
          public_key( storage_type&& other_storage )
             :_storage(std::move(other_storage))

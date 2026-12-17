@@ -704,7 +704,12 @@ static void sync_replayed_blockchain(const std::filesystem::path& ref_blockchain
 // run
 // `unittests/unit_test -t savanna_misc_tests/verify_block_compatibitity -- --save-blockchain`
 // ----------------------------------------------------------------------------------------------------
-BOOST_FIXTURE_TEST_CASE(verify_block_compatibitity, savanna_cluster::cluster_t) try {
+struct legacy_compatibility_cluster : savanna_cluster::cluster_t {
+   legacy_compatibility_cluster()
+      : cluster_t(savanna_cluster::cluster_config{.use_legacy_setup = true}) {}
+};
+
+BOOST_FIXTURE_TEST_CASE(verify_block_compatibitity, legacy_compatibility_cluster) try {
    using namespace savanna_cluster;
    auto& A=_nodes[0];
    const auto& tester_account = "tester"_n;

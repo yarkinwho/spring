@@ -9,6 +9,7 @@
 #include "actions/bls.hpp"
 #include "actions/chain.hpp"
 #include "actions/generic.hpp"
+#include "actions/pq.hpp"
 #include "actions/snapshot.hpp"
 
 #include <memory>
@@ -37,6 +38,12 @@ int main(int argc, char** argv) {
    // bls sc tree
    auto bls_subcommand = std::make_shared<bls_actions>();
    bls_subcommand->setup(app);
+
+   // PQ finalizer keys
+   auto falcon_subcommand = std::make_shared<pq_actions>(pq_family::falcon);
+   falcon_subcommand->setup(app);
+   auto mldsa_subcommand = std::make_shared<pq_actions>(pq_family::mldsa);
+   mldsa_subcommand->setup(app);
 
    // snapshot sc tree
    auto snapshot_subcommand = std::make_shared<snapshot_actions>();

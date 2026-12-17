@@ -245,6 +245,41 @@ BOOST_AUTO_TEST_CASE( vote_processor_test ) {
    }
 }
 
+BOOST_AUTO_TEST_CASE( pq_unknown_vote_limits ) {
+   uint32_t rejected = 0;
+   vote_processor_t vp{[&](const vote_signal_params& p) {
+                          BOOST_CHECK(std::get<1>(p) == vote_result_t::max_exceeded);
+                          ++rejected;
+                       },
+                       [](const block_id_type&) -> block_state_ptr { return {}; }};
+   vp.start(1, [](const fc::exception& e) {
+      edump((e));
+      BOOST_REQUIRE(false);
+   });
+
+   auto msg = make_empty_message(make_block_id(100));
+   msg->finalizer_key = fc::crypto::mldsa87::private_key::generate().get_public_key();
+   msg->sig = finalizer_signature(std::vector<uint8_t>(fc::crypto::mldsa87::signature_size));
+   for (size_t i = 0; i < 512; ++i)
+      vp.process_vote_message(1, msg, async_t::no);
+   BOOST_CHECK_EQUAL(vp.index_size(), 512u);
+   BOOST_CHECK_EQUAL(rejected, 0u);
+   vp.process_vote_message(1, msg, async_t::no);
+   BOOST_CHECK_EQUAL(rejected, 1u);
+   BOOST_CHECK_EQUAL(vp.index_size(), 0u);
+
+   // Separate connections cannot grow the retained unknown-block queue beyond its global limit.
+   for (uint32_t connection = 2; connection <= 10; ++connection) {
+      for (size_t i = 0; i < 512; ++i)
+         vp.process_vote_message(connection, msg, async_t::no);
+   }
+   BOOST_CHECK_EQUAL(vp.index_size(), 4096u);
+   BOOST_CHECK_EQUAL(rejected, 1u);
+   vp.notify_lib(100);
+   vp.notify_new_block(async_t::no);
+   BOOST_CHECK_EQUAL(vp.index_size(), 0u);
+}
+
 BOOST_AUTO_TEST_SUITE_END()
 
 }

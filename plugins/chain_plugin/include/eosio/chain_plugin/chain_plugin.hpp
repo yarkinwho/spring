@@ -477,11 +477,17 @@ public:
    fc::variant get_currency_stats( const get_currency_stats_params& params, const fc::time_point& deadline )const;
 
    struct get_finalizer_info_params {
+      std::optional<chain::block_id_type> block_id;
    };
 
    struct get_finalizer_info_result {
       fc::variant                            active_finalizer_policy;  // current active policy
       fc::variant                            pending_finalizer_policy; // current pending policy. Empty if not existing
+      chain::block_id_type                   block_id;
+      uint32_t                               block_num = 0;
+      std::optional<chain::digest_type>       finality_digest;
+      std::optional<uint32_t>                 pending_finalizer_policy_block_num;
+      std::vector<fc::variant>                proposed_finalizer_policies;
 
       // Last tracked vote information for each of the finalizers in
       // active_finalizer_policy and pending_finalizer_policy.
@@ -1038,8 +1044,9 @@ FC_REFLECT( eosio::chain_apis::read_only::get_currency_balance_params, (code)(ac
 FC_REFLECT( eosio::chain_apis::read_only::get_currency_stats_params, (code)(symbol));
 FC_REFLECT( eosio::chain_apis::read_only::get_currency_stats_result, (supply)(max_supply)(issuer));
 
-FC_REFLECT_EMPTY( eosio::chain_apis::read_only::get_finalizer_info_params )
-FC_REFLECT( eosio::chain_apis::read_only::get_finalizer_info_result, (active_finalizer_policy)(pending_finalizer_policy)(last_tracked_votes) );
+FC_REFLECT( eosio::chain_apis::read_only::get_finalizer_info_params, (block_id) )
+FC_REFLECT( eosio::chain_apis::read_only::get_finalizer_info_result, (active_finalizer_policy)(pending_finalizer_policy)(last_tracked_votes)
+            (block_id)(block_num)(finality_digest)(pending_finalizer_policy_block_num)(proposed_finalizer_policies) );
 
 FC_REFLECT( eosio::chain_apis::read_only::get_producers_params, (json)(lower_bound)(limit)(time_limit_ms) )
 FC_REFLECT( eosio::chain_apis::read_only::get_producers_result, (rows)(total_producer_vote_weight)(more) );

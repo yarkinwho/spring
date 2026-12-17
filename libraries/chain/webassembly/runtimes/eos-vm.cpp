@@ -434,6 +434,10 @@ REGISTER_LEGACY_HOST_FUNCTION(get_active_producers);
 // crypto api
 REGISTER_LEGACY_CF_HOST_FUNCTION(assert_recover_key);
 REGISTER_LEGACY_CF_HOST_FUNCTION(recover_key);
+REGISTER_CF_HOST_FUNCTION(verify_mldsa87_finalizer_key);
+REGISTER_CF_HOST_FUNCTION(verify_falcon1024_finalizer_key);
+REGISTER_CF_HOST_FUNCTION(verify_mldsa65_finalizer_key);
+REGISTER_CF_HOST_FUNCTION(verify_falcon512_finalizer_key);
 REGISTER_LEGACY_CF_HOST_FUNCTION(assert_sha256);
 REGISTER_LEGACY_CF_HOST_FUNCTION(assert_sha1);
 REGISTER_LEGACY_CF_HOST_FUNCTION(assert_sha512);

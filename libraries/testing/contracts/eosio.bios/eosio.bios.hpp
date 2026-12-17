@@ -151,6 +151,14 @@ namespace eosiobios {
       EOSLIB_SERIALIZE(finalizer_policy, (threshold)(finalizers));
    };
 
+   struct registered_finalizer {
+      name       account;
+      uint64_t   key_id = 0;
+      uint64_t   weight = 0;
+
+      EOSLIB_SERIALIZE(registered_finalizer, (account)(key_id)(weight));
+   };
+
    /**
     * @defgroup eosiobios eosio.bios
     * @ingroup eosiocontracts
@@ -353,6 +361,29 @@ namespace eosiobios {
          void setfinalizer( const finalizer_policy& finalizer_policy );
 
          /**
+          * Register a finalizer key without changing the native finalizer policy.
+          * Requires the account's authorization and a proof bound to this chain,
+          * account and public key. A new key ID can be registered before rotation.
+          */
+         [[eosio::action]]
+         void regpqkey( name account, uint64_t key_id, const std::vector<char>& public_key,
+                        const std::vector<char>& proof );
+
+         /**
+          * Delete a registration. This does not revoke a key from any native
+          * proposed, pending or active policy; a separate policy change is required.
+          */
+         [[eosio::action]]
+         void delpqkey( name account, uint64_t key_id );
+
+         /**
+          * Propose a policy using registered keys of the same algorithm.
+          * Requires the contract's authorization. Registration alone does not change the policy.
+          */
+         [[eosio::action]]
+         void setpqfin( uint64_t threshold, const std::vector<registered_finalizer>& finalizers );
+
+         /**
           * Set the blockchain parameters
           *
           * @details Set the blockchain parameters. By tuning these parameters, various degrees of customization can be achieved.
@@ -411,6 +442,23 @@ namespace eosiobios {
           */
          typedef eosio::multi_index< "abihash"_n, abi_hash > abi_hash_table;
 
+         struct [[eosio::table]] pq_key {
+            uint64_t             id;
+            name                 account;
+            uint64_t             key_id;
+            std::vector<char>    public_key;
+
+            uint64_t primary_key()const { return id; }
+            uint128_t by_account()const { return (uint128_t(account.value) << 64) | key_id; }
+            checksum256 by_public_key()const { return eosio::sha256(public_key.data(), public_key.size()); }
+
+            EOSLIB_SERIALIZE( pq_key, (id)(account)(key_id)(public_key) )
+         };
+
+         using pq_keys_table = eosio::multi_index<"pqkeys"_n, pq_key,
+            eosio::indexed_by<"byaccount"_n, eosio::const_mem_fun<pq_key, uint128_t, &pq_key::by_account>>,
+            eosio::indexed_by<"bykey"_n, eosio::const_mem_fun<pq_key, checksum256, &pq_key::by_public_key>>>;
+
          using newaccount_action = action_wrapper<"newaccount"_n, &bios::newaccount>;
          using updateauth_action = action_wrapper<"updateauth"_n, &bios::updateauth>;
          using deleteauth_action = action_wrapper<"deleteauth"_n, &bios::deleteauth>;
@@ -423,6 +471,9 @@ namespace eosiobios {
          using setalimits_action = action_wrapper<"setalimits"_n, &bios::setalimits>;
          using setprods_action = action_wrapper<"setprods"_n, &bios::setprods>;
          using setfinalizer_action = action_wrapper<"setfinalizer"_n, &bios::setfinalizer>;
+         using regpqkey_action = action_wrapper<"regpqkey"_n, &bios::regpqkey>;
+         using delpqkey_action = action_wrapper<"delpqkey"_n, &bios::delpqkey>;
+         using setpqfin_action = action_wrapper<"setpqfin"_n, &bios::setpqfin>;
          using setparams_action = action_wrapper<"setparams"_n, &bios::setparams>;
          using reqauth_action = action_wrapper<"reqauth"_n, &bios::reqauth>;
          using activate_action = action_wrapper<"activate"_n, &bios::activate>;

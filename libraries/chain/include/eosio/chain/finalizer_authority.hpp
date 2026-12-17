@@ -1,6 +1,6 @@
 #pragma once
 
-#include <fc/crypto/bls_public_key.hpp>
+#include <eosio/chain/finalizer_keys.hpp>
 #include <string>
 
 namespace eosio::chain {
@@ -9,7 +9,7 @@ namespace eosio::chain {
 
       std::string  description;
       uint64_t     weight = 0; // weight that this finalizer's vote has for meeting fthreshold
-      fc::crypto::blslib::bls_public_key  public_key;
+      finalizer_public_key  public_key;
 
       auto operator<=>(const finalizer_authority&) const = default;
    };
