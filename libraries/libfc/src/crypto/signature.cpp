@@ -4,6 +4,7 @@
 
 namespace fc { namespace crypto {
    static_assert(fc::get_index<signature::storage_type, mldsa87::signature>() == mldsa87::type_index);
+   static_assert(fc::get_index<signature::storage_type, falcon1024::signature>() == falcon1024::type_index);
    static_assert(std::size(config::signature_prefix) == std::variant_size_v<signature::storage_type>);
 
    struct hash_visitor : public fc::visitor<size_t> {
@@ -15,6 +16,10 @@ namespace fc { namespace crypto {
       }
 
       size_t operator()(const webauthn::signature& sig) const {
+         return sig.get_hash();
+      }
+
+      size_t operator()(const falcon1024::signature& sig) const {
          return sig.get_hash();
       }
 
@@ -30,6 +35,11 @@ namespace fc { namespace crypto {
          FC_ASSERT(base58str.size() <= prefix_size + mldsa87::signature_base58_size, "ML-DSA-87 signature text too long");
          FC_ASSERT(base58str.find_first_not_of(mldsa87::base58_chars, prefix_size) == std::string::npos,
                    "Invalid ML-DSA-87 signature text");
+      } else if(prefix_matches(falcon1024::signature_prefix, base58str)) {
+         constexpr auto prefix_size = const_strlen(falcon1024::signature_prefix);
+         FC_ASSERT(base58str.size() <= prefix_size + falcon1024::signature_base58_size, "Falcon-1024 signature text too long");
+         FC_ASSERT(base58str.find_first_not_of(falcon1024::base58_chars, prefix_size) == std::string::npos,
+                   "Invalid Falcon-1024 signature text");
       }
 
       constexpr auto prefix = config::signature_base_prefix;
@@ -44,7 +54,8 @@ namespace fc { namespace crypto {
       FC_ASSERT(!data_str.empty(), "Signature has no data: ${str}", ("str", base58str));
       return base58_str_parser<signature::storage_type, config::signature_prefix>::apply(data_str);
    } FC_RETHROW_EXCEPTIONS( warn, "error parsing signature",
-                           ("str", prefix_matches(mldsa87::signature_prefix, base58str) ? mldsa87::signature_prefix : base58str) ) }
+                           ("str", prefix_matches(mldsa87::signature_prefix, base58str) ? mldsa87::signature_prefix :
+                                   prefix_matches(falcon1024::signature_prefix, base58str) ? falcon1024::signature_prefix : base58str) ) }
 
    signature::signature(const std::string& base58str)
       :_storage(sig_parse_base58(base58str))
@@ -64,6 +75,9 @@ namespace fc { namespace crypto {
          },
          [&](const webauthn::signature& wa) {
             return static_cast<size_t>(wa.variable_size());
+         },
+         [&](const falcon1024::signature& pq) {
+            return pq.variable_size();
          },
          [&](const mldsa87::signature& pq) {
             return pq.variable_size();

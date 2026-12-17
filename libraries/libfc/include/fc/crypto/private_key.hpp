@@ -13,14 +13,15 @@ namespace fc { namespace crypto {
       constexpr const char* private_key_prefix[] = {
          "K1",
          "R1",
-         mldsa87::type_prefix
+         mldsa87::type_prefix,
+         falcon1024::type_prefix
       };
    };
 
    class private_key
    {
       public:
-         using storage_type = std::variant<ecc::private_key_shim, r1::private_key_shim, mldsa87::private_key>;
+         using storage_type = std::variant<ecc::private_key_shim, r1::private_key_shim, mldsa87::private_key, falcon1024::private_key>;
 
          private_key() = default;
          private_key( private_key&& ) = default;
@@ -43,6 +44,10 @@ namespace fc { namespace crypto {
 
          static private_key generate_mldsa87() {
             return generate<mldsa87::private_key>();
+         }
+
+         static private_key generate_falcon1024() {
+            return generate<falcon1024::private_key>();
          }
 
          template< typename KeyType = ecc::private_key_shim >

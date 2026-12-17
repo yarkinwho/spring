@@ -2,6 +2,7 @@
 #include <fc/crypto/elliptic.hpp>
 #include <fc/crypto/elliptic_r1.hpp>
 #include <fc/crypto/elliptic_webauthn.hpp>
+#include <fc/crypto/falcon1024.hpp>
 #include <fc/crypto/mldsa87.hpp>
 #include <fc/crypto/signature.hpp>
 #include <fc/reflect/reflect.hpp>
@@ -16,14 +17,15 @@ namespace fc { namespace crypto {
          "K1",
          "R1",
          "WA",
-         mldsa87::type_prefix
+         mldsa87::type_prefix,
+         falcon1024::type_prefix
       };
    };
 
    class public_key
    {
       public:
-         using storage_type = std::variant<ecc::public_key_shim, r1::public_key_shim, webauthn::public_key, mldsa87::public_key>;
+         using storage_type = std::variant<ecc::public_key_shim, r1::public_key_shim, webauthn::public_key, mldsa87::public_key, falcon1024::public_key>;
 
          public_key() = default;
          public_key( public_key&& ) = default;

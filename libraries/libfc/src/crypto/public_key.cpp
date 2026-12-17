@@ -5,6 +5,7 @@
 namespace fc { namespace crypto {
 
    static_assert(fc::get_index<public_key::storage_type, mldsa87::public_key>() == mldsa87::type_index);
+   static_assert(fc::get_index<public_key::storage_type, falcon1024::public_key>() == falcon1024::type_index);
    static_assert(std::size(config::public_key_prefix) == std::variant_size_v<public_key::storage_type>);
 
    struct recovery_visitor : fc::visitor<public_key::storage_type> {
@@ -38,6 +39,11 @@ namespace fc { namespace crypto {
          FC_ASSERT(base58str.size() <= prefix_size + mldsa87::public_key_base58_size, "ML-DSA-87 public key text too long");
          FC_ASSERT(base58str.find_first_not_of(mldsa87::base58_chars, prefix_size) == std::string::npos,
                    "Invalid ML-DSA-87 public key text");
+      } else if(prefix_matches(falcon1024::public_key_prefix, base58str)) {
+         constexpr auto prefix_size = const_strlen(falcon1024::public_key_prefix);
+         FC_ASSERT(base58str.size() <= prefix_size + falcon1024::public_key_base58_size, "Falcon-1024 public key text too long");
+         FC_ASSERT(base58str.find_first_not_of(falcon1024::base58_chars, prefix_size) == std::string::npos,
+                   "Invalid Falcon-1024 public key text");
       }
 
       constexpr auto legacy_prefix = config::public_key_legacy_prefix;

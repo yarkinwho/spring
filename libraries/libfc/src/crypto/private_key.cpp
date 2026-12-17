@@ -9,6 +9,7 @@ namespace fc { namespace crypto {
    using namespace std;
 
    static_assert(fc::get_index<private_key::storage_type, mldsa87::private_key>() == mldsa87::private_key_type_index);
+   static_assert(fc::get_index<private_key::storage_type, falcon1024::private_key>() == falcon1024::private_key_type_index);
    static_assert(std::size(config::private_key_prefix) == std::variant_size_v<private_key::storage_type>);
 
    struct public_key_visitor : visitor<public_key::storage_type> {
@@ -57,6 +58,11 @@ namespace fc { namespace crypto {
          return key.generate_shared_secret(std::template get<PublicKeyType>(_pub_storage));
       }
 
+      sha512 operator()(const falcon1024::private_key&) const
+      {
+         FC_THROW_EXCEPTION(assert_exception, "Falcon-1024 does not support shared secrets");
+      }
+
       sha512 operator()(const mldsa87::private_key&) const
       {
          FC_THROW_EXCEPTION(assert_exception, "ML-DSA-87 does not support shared secrets");
@@ -67,6 +73,7 @@ namespace fc { namespace crypto {
 
    sha512 private_key::generate_shared_secret( const public_key& pub ) const
    {
+      FC_ASSERT(pub.which() != falcon1024::type_index, "Falcon-1024 does not support shared secrets");
       FC_ASSERT(pub.which() != mldsa87::type_index, "ML-DSA-87 does not support shared secrets");
       return std::visit(generate_shared_secret_visitor(pub._storage), _storage);
    }
@@ -100,28 +107,34 @@ namespace fc { namespace crypto {
       return Data(fc::variant(key_bytes).as<typename Data::data_type>());
    }
 
+   template<typename Key>
+   static private_key::storage_type parse_pq_private_key(const string& text, const char* prefix,
+                                                         const char* type, size_t key_size)
+   {
+      const auto offset = const_strlen(prefix);
+      FC_ASSERT(text.size() > offset && text.size() <= offset + (key_size + sizeof(uint32_t)) * 138 / 100 + 1,
+                "Invalid private key length");
+      FC_ASSERT(text.find_first_not_of(mldsa87::base58_chars, offset) == string::npos, "Invalid private key text");
+      auto data_str = text.substr(offset);
+      auto clear_text = fc::make_scoped_exit([&]() { OPENSSL_cleanse(data_str.data(), data_str.size()); });
+      auto bin = fc::from_base58(data_str);
+      auto clear_binary = fc::make_scoped_exit([&]() { OPENSSL_cleanse(bin.data(), bin.size()); });
+      FC_ASSERT(bin.size() == key_size + sizeof(uint32_t), "Invalid private key length");
+      checksummed_data<Key> wrapped;
+      fc::datastream<const char*> unpacker(bin.data(), bin.size());
+      fc::raw::unpack(unpacker, wrapped);
+      FC_ASSERT(decltype(wrapped)::calculate_checksum(wrapped.data, type) == wrapped.check, "Invalid private key checksum");
+      return private_key::storage_type(std::move(wrapped.data));
+   }
+
    static private_key::storage_type priv_parse_base58(const string& base58str)
    { try {
-      constexpr auto pq_prefix_size = const_strlen(mldsa87::private_key_prefix);
-      if(base58str.compare(0, pq_prefix_size, mldsa87::private_key_prefix) == 0) {
-         FC_ASSERT(base58str.size() > pq_prefix_size &&
-                   base58str.size() <= pq_prefix_size + mldsa87::private_key_base58_size,
-                   "Invalid ML-DSA-87 private key length");
-         FC_ASSERT(base58str.find_first_not_of(mldsa87::base58_chars, pq_prefix_size) == string::npos,
-                   "Invalid ML-DSA-87 private key text");
-         auto data_str = base58str.substr(pq_prefix_size);
-         auto clear_text = fc::make_scoped_exit([&]() { OPENSSL_cleanse(data_str.data(), data_str.size()); });
-         auto bin = fc::from_base58(data_str);
-         auto clear_binary = fc::make_scoped_exit([&]() { OPENSSL_cleanse(bin.data(), bin.size()); });
-         FC_ASSERT(bin.size() == mldsa87::private_key_seed_size + sizeof(uint32_t),
-                   "Invalid ML-DSA-87 private key length");
-         checksummed_data<mldsa87::private_key> wrapped;
-         fc::datastream<const char*> unpacker(bin.data(), bin.size());
-         fc::raw::unpack(unpacker, wrapped);
-         FC_ASSERT(decltype(wrapped)::calculate_checksum(wrapped.data, mldsa87::type_prefix) == wrapped.check,
-                   "Invalid ML-DSA-87 private key checksum");
-         return private_key::storage_type(std::move(wrapped.data));
-      }
+      if(base58str.starts_with(mldsa87::private_key_prefix))
+         return parse_pq_private_key<mldsa87::private_key>(base58str, mldsa87::private_key_prefix,
+                                                           mldsa87::type_prefix, mldsa87::private_key_seed_size);
+      if(base58str.starts_with(falcon1024::private_key_prefix))
+         return parse_pq_private_key<falcon1024::private_key>(base58str, falcon1024::private_key_prefix,
+                                                             falcon1024::type_prefix, falcon1024::private_key_size);
 
       const auto pivot = base58str.find('_');
 
@@ -147,6 +160,19 @@ namespace fc { namespace crypto {
    :_storage(priv_parse_base58(base58str))
    {}
 
+   template<typename Key>
+   static string pq_private_key_to_string(const Key& key, const char* prefix, const char* type, const fc::yield_function_t& yield)
+   {
+      checksummed_data<Key> wrapped;
+      wrapped.data = key;
+      wrapped.check = decltype(wrapped)::calculate_checksum(wrapped.data, type);
+      auto packed = fc::raw::pack(wrapped);
+      auto cleanup = fc::make_scoped_exit([&]() { OPENSSL_cleanse(packed.data(), packed.size()); });
+      auto data_str = to_base58(packed, yield);
+      auto clear_text = fc::make_scoped_exit([&]() { OPENSSL_cleanse(data_str.data(), data_str.size()); });
+      return std::string(prefix) + data_str;
+   }
+
    std::string private_key::to_string(const fc::yield_function_t& yield) const
    {
       auto which = _storage.index();
@@ -156,16 +182,12 @@ namespace fc { namespace crypto {
          return to_wif(std::template get<default_type>(_storage), yield);
       }
 
-      if (which == mldsa87::private_key_type_index) {
-         checksummed_data<mldsa87::private_key> wrapped;
-         wrapped.data = std::get<mldsa87::private_key>(_storage);
-         wrapped.check = decltype(wrapped)::calculate_checksum(wrapped.data, mldsa87::type_prefix);
-         auto packed = fc::raw::pack(wrapped);
-         auto cleanup = fc::make_scoped_exit([&]() { OPENSSL_cleanse(packed.data(), packed.size()); });
-         auto data_str = to_base58(packed, yield);
-         auto clear_text = fc::make_scoped_exit([&]() { OPENSSL_cleanse(data_str.data(), data_str.size()); });
-         return std::string(mldsa87::private_key_prefix) + data_str;
-      }
+      if (which == mldsa87::private_key_type_index)
+         return pq_private_key_to_string(std::get<mldsa87::private_key>(_storage), mldsa87::private_key_prefix,
+                                         mldsa87::type_prefix, yield);
+      if (which == falcon1024::private_key_type_index)
+         return pq_private_key_to_string(std::get<falcon1024::private_key>(_storage), falcon1024::private_key_prefix,
+                                         falcon1024::type_prefix, yield);
 
       auto data_str = std::visit(base58str_visitor<storage_type, config::private_key_prefix>(yield), _storage);
       return std::string(config::private_key_base_prefix) + "_" + data_str;
