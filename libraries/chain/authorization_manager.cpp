@@ -160,20 +160,26 @@ namespace eosio { namespace chain {
    void authorization_manager::validate_pq_permissions() const {
       for( const auto& permission : _db.get_index<permission_index>() ) {
          const auto& keys = permission.auth.keys;
+         bool has_pq_key = false;
          for( const auto& k : keys ) {
             if( k.key.pubkey.index() < fc::crypto::mldsa87::type_index )
                continue;
+            has_pq_key = true;
             const auto id = k.key.to_public_key();
             EOS_ASSERT( is_key_type_activated(id.key_type()), unactivated_key_type,
                         "Unactivated PQ key in permission" );
             EOS_ASSERT( id.is_key_id() && fc::crypto::is_key_hash_allowed(id.key_type(), id.id_hash()),
                         snapshot_exception, "Invalid PQ key ID in permission" );
          }
+         // Snapshot rows bypass updateauth. Require the same ordering and uniqueness.
+         if( has_pq_key )
+            EOS_ASSERT( validate(permission.auth.to_authority()), snapshot_exception, "Invalid PQ authority" );
       }
    }
 
    void authorization_manager::prepare_authority( authority& auth, const shared_authority* previous )const {
       bool converted = false;
+      size_t retained = 0;
       for( auto& entry : auth.keys ) {
          auto& key = entry.key;
          EOS_ASSERT( is_key_type_activated(key.key_type()), unactivated_key_type,
@@ -183,9 +189,12 @@ namespace eosio { namespace chain {
             // come from this exact permission, never from another account or role.
             EOS_ASSERT( fc::crypto::is_key_hash_allowed(key.key_type(), key.id_hash()),
                         action_validate_exception, "Unsupported key ID hash" );
-            EOS_ASSERT( previous && std::any_of(previous->keys.begin(), previous->keys.end(),
-                        [&](const auto& old) { return old.key == key; }),
+            // Both authorities are sorted. Visit each old key at most once.
+            while( previous && retained < previous->keys.size() && !(previous->keys[retained].key == key) )
+               ++retained;
+            EOS_ASSERT( previous && retained < previous->keys.size(),
                         action_validate_exception, "Key ID must already belong to this permission" );
+            ++retained;
          } else if( fc::crypto::is_pq_key(key.which()) ) {
             key = key.to_key_id();
             converted = true;

@@ -238,6 +238,7 @@ void check_pq_snapshot_permissions(tester& chain, const Key& key, builtin_protoc
    auto& db = const_cast<chainbase::database&>(chain.control->db());
    const auto& permission = chain.control->get_authorization_manager().get_permission({"alice"_n, config::active_name});
    auto original = permission.auth.to_authority();
+   BOOST_CHECK_THROW(chain.control->replace_account_keys("alice"_n, config::active_name, key.public_key), unactivated_key_type);
    db.modify(permission, [&](auto& p) { p.auth = authority(key.public_key); });
    auto invalid_state = permission_snapshot(chain);
    BOOST_CHECK_THROW(snapshotted_tester(chain.get_config(), std::make_shared<variant_snapshot_reader>(invalid_state), 2),
@@ -251,6 +252,21 @@ void check_pq_snapshot_permissions(tester& chain, const Key& key, builtin_protoc
    chain.set_authority("alice"_n, config::active_name, authority(key.public_key));
    chain.produce_block();
    chain.control->abort_block();
+   const auto id = key.public_key.to_key_id();
+   chain.control->replace_account_keys("alice"_n, config::active_name, key.public_key);
+   BOOST_CHECK(permission.auth.to_authority() == authority(id));
+   BOOST_CHECK_THROW(chain.control->replace_account_keys("alice"_n, config::active_name, id), action_validate_exception);
+   BOOST_CHECK_THROW(chain.control->replace_producer_keys(id), unactivated_key_type);
+
+   auto duplicate = authority(id);
+   duplicate.threshold = 2;
+   duplicate.keys.push_back({id, 1});
+   db.modify(permission, [&](auto& p) { p.auth = duplicate; });
+   auto duplicate_state = permission_snapshot(chain);
+   BOOST_CHECK_THROW(snapshotted_tester(chain.get_config(), std::make_shared<variant_snapshot_reader>(duplicate_state), 10),
+                     snapshot_exception);
+   db.modify(permission, [&](auto& p) { p.auth = authority(id); });
+
    auto pq_state = permission_snapshot(chain);
    snapshotted_tester restored(chain.get_config(), std::make_shared<variant_snapshot_reader>(pq_state), 3);
    BOOST_REQUIRE(restored.control->is_builtin_activated(feature));

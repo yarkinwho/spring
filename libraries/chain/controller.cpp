@@ -6067,6 +6067,8 @@ std::optional<chain_id_type> controller::extract_chain_id_from_db( const path& s
 }
 
 void controller::replace_producer_keys( const public_key_type& key ) {
+   EOS_ASSERT( key.which() < fc::crypto::mldsa87::type_index, unactivated_key_type,
+               "Legacy producer replacement requires a classical key" );
    ilog("Replace producer keys with ${k}", ("k", key));
    // can be done even after instant-finality, will be no-op then
    mutable_db().modify( db().get<global_property_object>(), [&]( auto& gp ) {
@@ -6084,8 +6086,10 @@ void controller::replace_account_keys( name account, name permission, const publ
    if (!perm)
       return;
    int64_t old_size = (int64_t)(chain::config::billable_size_v<permission_object> + perm->auth.get_billable_size());
+   authority replacement(key);
+   get_authorization_manager().prepare_authority(replacement);
    mutable_db().modify(*perm, [&](auto& p) {
-      p.auth = authority(key);
+      p.auth = std::move(replacement);
    });
    int64_t new_size = (int64_t)(chain::config::billable_size_v<permission_object> + perm->auth.get_billable_size());
    rlm.add_pending_ram_usage(account, new_size - old_size, false); // false for doing dm logging

@@ -29,6 +29,7 @@ namespace eosio { namespace chain {
          void read_from_snapshot( const snapshot_reader_ptr& snapshot, std::atomic_size_t& row_counter, boost::asio::io_context& ctx );
          bool is_key_type_activated( size_t type )const;
          void validate_pq_permissions() const;
+         void prepare_authority( authority& auth, const shared_authority* previous = nullptr )const;
 
          const permission_object& create_permission( account_name account,
                                                      permission_name name,
@@ -121,8 +122,6 @@ namespace eosio { namespace chain {
          static std::function<void()> _noop_checktime;
 
       private:
-         void prepare_authority( authority& auth, const shared_authority* previous = nullptr )const;
-
          const controller&    _control;
          chainbase::database& _db;
 
