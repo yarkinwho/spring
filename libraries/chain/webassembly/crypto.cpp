@@ -41,7 +41,7 @@ namespace eosio::chain::webassembly {
       fc::raw::unpack( ds, s );
       fc::raw::unpack( pubds, p );
 
-      if (s.which() == fc::crypto::mldsa87::type_index || s.which() == fc::crypto::falcon1024::type_index)
+      if (fc::crypto::is_pq_key(s.which()))
          EOS_ASSERT(!ds.remaining() && !pubds.remaining(), crypto_api_exception, "Trailing bytes in PQ signature or key");
 
       EOS_ASSERT(context.control.get_authorization_manager().is_key_type_activated(s.which()), unactivated_signature_type,
@@ -64,7 +64,7 @@ namespace eosio::chain::webassembly {
       fc::datastream<const char*> ds( sig.data(), sig.size() );
       fc::raw::unpack(ds, s);
 
-      if (s.which() == fc::crypto::mldsa87::type_index || s.which() == fc::crypto::falcon1024::type_index)
+      if (fc::crypto::is_pq_key(s.which()))
          EOS_ASSERT(!ds.remaining(), crypto_api_exception, "Trailing bytes in PQ signature");
 
       EOS_ASSERT(context.control.get_authorization_manager().is_key_type_activated(s.which()), unactivated_signature_type,

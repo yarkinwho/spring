@@ -365,34 +365,79 @@ host function call will trigger a transition to the Savanna consensus algorithm.
          } )
          (  builtin_protocol_feature_t::mldsa87_auth, builtin_protocol_feature_spec{
             "MLDSA87_AUTH",
-            fc::variant("72e9252c0bc5537be05dd9f3f0021380fb62a3189f2c7daba9fa4bea77fd5bb4").as<digest_type>(),
+            fc::variant("bf61b0b99be125c33cd7871902d914cfe7675f32dc7fd62993da3590727282f3").as<digest_type>(),
             // SHA256 hash of the raw message below within the comment delimiters (exclude newline after /*) (do not modify message below).
 /*
 Builtin protocol feature: MLDSA87_AUTH
 
-Enables ML-DSA-87 keys in account authorities and ML-DSA-87 transaction signatures.
-The recover_key and assert_recover_key intrinsics verify the embedded public
-key with the same digest domain as transaction authorization. Does not enable
-ML-DSA-87 producer keys or finalizer policies.
+Enables ML-DSA-87 account keys, transaction signatures and the recover_key
+and assert_recover_key intrinsics. Public key and signature tag 3 uses a
+2592-byte public key and a 4627-byte signature on the 32-byte digest
+with context Antelope-MLDSA87-Digest-v1. Domain strings omit the trailing NUL.
+Permissions store tag 7, hash selector 1 and SHA-512 over
+ASCII(Antelope-KeyID-v1) || uint8(3) || uint8(1) || public_key.
+Only IDs already in the same permission may be retained on update.
+Duplicate keys after normalization are rejected. This does not enable
+producer keys or finalizer policies.
 */
             {builtin_protocol_feature_t::webauthn_key}
          } )
          (  builtin_protocol_feature_t::falcon1024_auth, builtin_protocol_feature_spec{
             "FALCON1024_AUTH",
-            fc::variant("7b27f32267073a0dd488bd95e3d84c0013389eb2f47f92e5b1462488803280fc").as<digest_type>(),
+            fc::variant("5e50ffeb7317326caca7a96d3310e6e3ba2c4c51711e8a0d64accc031cf6031c").as<digest_type>(),
             // SHA256 hash of the raw message below within the comment delimiters (exclude newline after /*) (do not modify message below).
 /*
 Builtin protocol feature: FALCON1024_AUTH
 
-Enables Falcon-1024 keys in account authorities and Falcon-1024 transaction signatures.
-Public keys and signatures have variant index 4. Each signature contains a
-1793-byte public key followed by a 1280-byte padded Falcon-1024 signature over
-ASCII(Antelope-Falcon1024-Digest-v1) without a trailing NUL and the 32-byte digest.
-The recover_key and assert_recover_key intrinsics verify the embedded public
-key with the same digest domain as transaction authorization. Does not enable
-Falcon-1024 producer keys or finalizer policies.
+Enables Falcon-1024 account keys, transaction signatures and the recover_key
+and assert_recover_key intrinsics. Public key and signature tag 4 uses a
+1793-byte public key and a 1280-byte signature on the 32-byte digest
+prefixed by ASCII(Antelope-Falcon1024-Digest-v1). Domain strings omit the trailing NUL.
+Permissions store tag 8, hash selector 1 and SHA-512 over
+ASCII(Antelope-KeyID-v1) || uint8(4) || uint8(1) || public_key.
+Only IDs already in the same permission may be retained on update.
+Duplicate keys after normalization are rejected. This does not enable
+producer keys or finalizer policies.
 */
             {builtin_protocol_feature_t::mldsa87_auth}
+         } )
+         (  builtin_protocol_feature_t::mldsa65_auth, builtin_protocol_feature_spec{
+            "MLDSA65_AUTH",
+            fc::variant("e08dd2ac995d748d6a5874a091d1640e5ef3193168a4a9a8589d349244ca2196").as<digest_type>(),
+            // SHA256 hash of the raw message below within the comment delimiters (exclude newline after /*) (do not modify message below).
+/*
+Builtin protocol feature: MLDSA65_AUTH
+
+Enables ML-DSA-65 account keys, transaction signatures and the recover_key
+and assert_recover_key intrinsics. Public key and signature tag 5 uses a
+1952-byte public key and a 3309-byte signature on the 32-byte digest
+with context Antelope-MLDSA65-Digest-v1. Domain strings omit the trailing NUL.
+Permissions store tag 9, hash selector 0 and SHA-256 over
+ASCII(Antelope-KeyID-v1) || uint8(5) || uint8(0) || public_key.
+Only IDs already in the same permission may be retained on update.
+Duplicate keys after normalization are rejected. This does not enable
+producer keys or finalizer policies.
+*/
+            {builtin_protocol_feature_t::falcon1024_auth}
+         } )
+         (  builtin_protocol_feature_t::falcon512_auth, builtin_protocol_feature_spec{
+            "FALCON512_AUTH",
+            fc::variant("7056bb43a7f2d0778dc41169341c9d6d296165c48ff1e37cf0894c24ce54b5b0").as<digest_type>(),
+            // SHA256 hash of the raw message below within the comment delimiters (exclude newline after /*) (do not modify message below).
+/*
+Builtin protocol feature: FALCON512_AUTH
+
+Enables Falcon-512 account keys, transaction signatures and the recover_key
+and assert_recover_key intrinsics. Public key and signature tag 6 uses a
+897-byte public key and a 666-byte signature on the 32-byte digest
+prefixed by ASCII(Antelope-Falcon512-Digest-v1). Domain strings omit the trailing NUL.
+Permissions store tag 10, hash selector 0 and SHA-256 over
+ASCII(Antelope-KeyID-v1) || uint8(6) || uint8(0) || public_key.
+Only IDs already in the same permission may be retained on update.
+Duplicate keys after normalization are rejected. This does not enable
+producer keys or finalizer policies.
+*/
+            {builtin_protocol_feature_t::mldsa65_auth}
          } )
    ;
 

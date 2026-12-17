@@ -3050,12 +3050,8 @@ struct controller_impl {
 
          try {
             for( const auto& sig : trn.signatures ) {
-               EOS_ASSERT( sig.which() != fc::crypto::mldsa87::type_index ||
-                           is_builtin_activated( builtin_protocol_feature_t::mldsa87_auth ),
-                           unactivated_signature_type, "ML-DSA-87 signature requires MLDSA87_AUTH" );
-               EOS_ASSERT( sig.which() != fc::crypto::falcon1024::type_index ||
-                           is_builtin_activated( builtin_protocol_feature_t::falcon1024_auth ),
-                           unactivated_signature_type, "Falcon-1024 signature requires FALCON1024_AUTH" );
+               EOS_ASSERT( !fc::crypto::is_pq_key(sig.which()) || authorization.is_key_type_activated(sig.which()),
+                           unactivated_signature_type, "Unactivated PQ transaction signature" );
             }
 
             if( trx->implicit() ) {
@@ -4757,7 +4753,15 @@ struct controller_impl {
 
    void check_key_list( const public_key_type& key )const {
       if( conf.key_blacklist.size() > 0 ) {
-         EOS_ASSERT( conf.key_blacklist.find( key ) == conf.key_blacklist.end(),
+         bool denied = conf.key_blacklist.count(key);
+         if( !denied && fc::crypto::is_pq_key(key.which()) )
+            denied = conf.key_blacklist.count(key.to_key_id());
+         if( !denied && key.is_key_id() ) {
+            denied = std::any_of(conf.key_blacklist.begin(), conf.key_blacklist.end(), [&](const auto& blocked) {
+               return blocked.which() == key.key_type() && blocked.to_key_id() == key;
+            });
+         }
+         EOS_ASSERT( !denied,
                      key_blacklist_exception,
                      "public key '${key}' is on the key blacklist",
                      ("key", key)

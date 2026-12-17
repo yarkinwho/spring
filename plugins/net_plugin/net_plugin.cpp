@@ -3361,14 +3361,8 @@ namespace eosio {
       // that really aren't handshake messages can be quickly discarded without
       // affecting state.
       bool valid = true;
-      if (msg.key.which() == fc::crypto::falcon1024::type_index ||
-          msg.sig.which() == fc::crypto::falcon1024::type_index) {
-         peer_wlog( this, "Handshake message validation: Falcon-1024 authentication is not supported" );
-         valid = false;
-      }
-      if (msg.key.which() == fc::crypto::mldsa87::type_index ||
-          msg.sig.which() == fc::crypto::mldsa87::type_index) {
-         peer_wlog( this, "Handshake message validation: ML-DSA-87 authentication is not supported" );
+      if (fc::crypto::is_pq_key(msg.key.key_type()) || fc::crypto::is_pq_key(msg.sig.which())) {
+         peer_wlog( this, "Handshake message validation: PQ authentication is not supported" );
          valid = false;
       }
       if (msg.fork_db_root_num > msg.fork_db_head_num) {
@@ -4500,10 +4494,8 @@ namespace eosio {
             const std::vector<std::string> key_strings = options["peer-key"].as<std::vector<std::string>>();
             for( const std::string& key_string : key_strings ) {
                auto key = dejsonify<chain::public_key_type>( key_string );
-               EOS_ASSERT( key.which() != fc::crypto::mldsa87::type_index, plugin_config_exception,
-                           "ML-DSA-87 keys are not supported for P2P authentication" );
-               EOS_ASSERT( key.which() != fc::crypto::falcon1024::type_index, plugin_config_exception,
-                           "Falcon-1024 keys are not supported for P2P authentication" );
+               EOS_ASSERT( !fc::crypto::is_pq_key(key.key_type()), plugin_config_exception,
+                           "PQ keys are not supported for P2P authentication" );
                allowed_peers.push_back( std::move(key) );
             }
          }
@@ -4513,15 +4505,11 @@ namespace eosio {
             for( const std::string& key_id_to_wif_pair_string : key_id_to_wif_pair_strings ) {
                auto key_id_to_wif_pair = dejsonify<std::pair<chain::public_key_type, std::string>>(
                      key_id_to_wif_pair_string );
-               EOS_ASSERT( key_id_to_wif_pair.first.which() != fc::crypto::mldsa87::type_index, plugin_config_exception,
-                           "ML-DSA-87 keys are not supported for P2P authentication" );
-               EOS_ASSERT( key_id_to_wif_pair.first.which() != fc::crypto::falcon1024::type_index, plugin_config_exception,
-                           "Falcon-1024 keys are not supported for P2P authentication" );
+               EOS_ASSERT( !fc::crypto::is_pq_key(key_id_to_wif_pair.first.key_type()), plugin_config_exception,
+                           "PQ keys are not supported for P2P authentication" );
                auto private_key = fc::crypto::private_key( key_id_to_wif_pair.second );
-               EOS_ASSERT( private_key.get_public_key().which() != fc::crypto::mldsa87::type_index, plugin_config_exception,
-                           "ML-DSA-87 keys are not supported for P2P authentication" );
-               EOS_ASSERT( private_key.get_public_key().which() != fc::crypto::falcon1024::type_index, plugin_config_exception,
-                           "Falcon-1024 keys are not supported for P2P authentication" );
+               EOS_ASSERT( !fc::crypto::is_pq_key(private_key.get_public_key().key_type()), plugin_config_exception,
+                           "PQ keys are not supported for P2P authentication" );
                private_keys[key_id_to_wif_pair.first] = std::move(private_key);
             }
          }

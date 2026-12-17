@@ -154,3 +154,15 @@ BOOST_AUTO_TEST_CASE(chainbase_falcon1024_authority) {
    malformed.data = std::string_view(bytes);
    BOOST_CHECK_THROW(malformed.to_public_key(), fc::assert_exception);
 }
+
+BOOST_AUTO_TEST_CASE(chainbase_pq_key_ids) {
+   using namespace eosio::chain;
+   const auto ml87 = private_key_type::generate_mldsa87().get_public_key();
+   const auto f1024 = private_key_type::generate_falcon1024().get_public_key();
+   const auto ml65 = private_key_type::generate_mldsa65().get_public_key();
+   const auto f512 = private_key_type::generate_falcon512().get_public_key();
+   check_chainbase_pq_authority<shared_mldsa87_id>(ml87.to_key_id(), 65, 82);
+   check_chainbase_pq_authority<shared_falcon1024_id>(f1024.to_key_id(), 65, 82);
+   check_chainbase_pq_authority<shared_mldsa65_id>(ml65.to_key_id(), 33, 50);
+   check_chainbase_pq_authority<shared_falcon512_id>(f512.to_key_id(), 33, 50);
+}

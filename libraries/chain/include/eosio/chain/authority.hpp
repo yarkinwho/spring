@@ -13,16 +13,20 @@ struct shared_pq_key {
    shared_pq_key() = default;
 
    explicit shared_pq_key(const PublicKey& key) :
-      data(Size, boost::container::default_init_t()) {
+      data(Size ? Size : fc::raw::pack_size(key), boost::container::default_init_t()) {
       fc::datastream<char*> ds(data.mutable_data(), data.size());
       fc::raw::pack(ds, key);
    }
 
    PublicKey to_public_key() const {
-      FC_ASSERT(data.size() == Size, "Invalid PQ public key length");
+      if constexpr (Size != 0)
+         FC_ASSERT(data.size() == Size, "Invalid PQ public key length");
+      else
+         FC_ASSERT(data.size() == 33 || data.size() == 65, "Invalid account key ID length");
       fc::datastream<const char*> ds(data.data(), data.size());
       PublicKey key;
       fc::raw::unpack(ds, key);
+      FC_ASSERT(!ds.remaining(), "Trailing bytes in stored key");
       return key;
    }
 
@@ -32,8 +36,19 @@ struct shared_pq_key {
 using shared_mldsa87_key = shared_pq_key<fc::crypto::mldsa87::public_key, fc::crypto::mldsa87::public_key_size>;
 using shared_falcon1024_key = shared_pq_key<fc::crypto::falcon1024::public_key, fc::crypto::falcon1024::public_key_size>;
 
+using shared_mldsa65_key = shared_pq_key<fc::crypto::mldsa65::public_key, fc::crypto::mldsa65::public_key_size>;
+using shared_falcon512_key = shared_pq_key<fc::crypto::falcon512::public_key, fc::crypto::falcon512::public_key_size>;
+
+// Keep variable-size IDs out of the variant's inline storage so existing
+// ECC keys do not grow. The ID encoding carries its own hash selector.
+using shared_mldsa87_id = shared_pq_key<fc::crypto::mldsa87_id, 0>;
+using shared_falcon1024_id = shared_pq_key<fc::crypto::falcon1024_id, 0>;
+using shared_mldsa65_id = shared_pq_key<fc::crypto::mldsa65_id, 0>;
+using shared_falcon512_id = shared_pq_key<fc::crypto::falcon512_id, 0>;
+
 using shared_public_key_data = std::variant<fc::ecc::public_key_shim, fc::crypto::r1::public_key_shim, shared_string,
-                                            shared_mldsa87_key, shared_falcon1024_key>;
+                                            shared_mldsa87_key, shared_falcon1024_key, shared_mldsa65_key, shared_falcon512_key,
+                                            shared_mldsa87_id, shared_falcon1024_id, shared_mldsa65_id, shared_falcon512_id>;
 
 struct shared_public_key {
    explicit shared_public_key( shared_public_key_data&& p ) :
@@ -153,8 +168,9 @@ struct shared_key_weight {
 
    shared_key_weight(const key_weight& k) : key(fc::ecc::public_key_shim()), weight(k.weight) {
       std::visit(overloaded {
-         [&]<class T>(const T& k1r1) {
-            key.pubkey.emplace<T>(k1r1);
+         [&]<class T>(const T& key_data) {
+            constexpr size_t index = fc::get_index<public_key_type::storage_type, T>();
+            key.pubkey.emplace<index>(key_data);
          },
          [&](const fc::crypto::webauthn::public_key& wa) {
             size_t psz = fc::raw::pack_size(wa);
@@ -164,12 +180,6 @@ struct shared_key_weight {
             assert(s.mutable_data() && s.size() == psz);
             fc::datastream<char*> ds(s.mutable_data(), psz);
             fc::raw::pack(ds, wa);
-         },
-         [&](const fc::crypto::mldsa87::public_key& pq) {
-            key.pubkey.emplace<shared_mldsa87_key>(pq);
-         },
-         [&](const fc::crypto::falcon1024::public_key& pq) {
-            key.pubkey.emplace<shared_falcon1024_key>(pq);
          }
       }, k.key._storage);
    }
@@ -318,7 +328,11 @@ struct shared_authority {
       size_t keys_size = 0;
       for (const auto& k: keys) {
          keys_size += config::billable_size_v<key_weight>;
-         keys_size += fc::raw::pack_size(k.key);  ///< serialized size of the key
+         // Charge the fixed wire encoding, excluding the shared_string length prefix.
+         if (k.key.pubkey.index() >= fc::get_index<shared_public_key_data, shared_mldsa87_id>())
+            keys_size += fc::raw::pack_size(k.key.to_public_key());
+         else
+            keys_size += fc::raw::pack_size(k.key);
       }
 
       return accounts_size + waits_size + keys_size;
@@ -401,6 +415,12 @@ namespace fc {
 
 FC_REFLECT(eosio::chain::shared_mldsa87_key, (data) )
 FC_REFLECT(eosio::chain::shared_falcon1024_key, (data) )
+FC_REFLECT(eosio::chain::shared_mldsa65_key, (data) )
+FC_REFLECT(eosio::chain::shared_falcon512_key, (data) )
+FC_REFLECT(eosio::chain::shared_mldsa87_id, (data) )
+FC_REFLECT(eosio::chain::shared_falcon1024_id, (data) )
+FC_REFLECT(eosio::chain::shared_mldsa65_id, (data) )
+FC_REFLECT(eosio::chain::shared_falcon512_id, (data) )
 FC_REFLECT(eosio::chain::permission_level_weight, (permission)(weight) )
 FC_REFLECT(eosio::chain::key_weight, (key)(weight) )
 FC_REFLECT(eosio::chain::wait_weight, (wait_sec)(weight) )

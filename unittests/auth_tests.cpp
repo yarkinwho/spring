@@ -44,14 +44,19 @@ namespace {
       public_key_type     public_key;
    };
 
-   struct falcon1024_test_key {
-      private_key_type private_key = private_key_type::generate_falcon1024();
+   template<auto Generate>
+   struct pq_test_key {
+      private_key_type private_key = Generate();
       public_key_type  public_key = private_key.get_public_key();
 
       signature_type sign(const digest_type& digest) const {
          return private_key.sign(digest);
       }
    };
+
+   using falcon1024_test_key = pq_test_key<private_key_type::generate_falcon1024>;
+   using mldsa65_test_key = pq_test_key<private_key_type::generate_mldsa65>;
+   using falcon512_test_key = pq_test_key<private_key_type::generate_falcon512>;
 
    void activate_auth_feature(base_tester& chain, builtin_protocol_feature_t feature) {
       const auto& pfm = chain.control->get_protocol_feature_manager();
@@ -149,15 +154,31 @@ void check_pq_authorization(base_tester& chain, builtin_protocol_feature_t featu
    const auto old_size = auth.get_permission({"alice"_n, config::active_name}).auth.get_billable_size();
    chain.set_authority("alice"_n, config::active_name, authority(key.public_key));
    BOOST_CHECK_EQUAL(limits.get_account_ram_usage("alice"_n) - before,
-                     static_cast<int64_t>(shared_authority(authority(key.public_key)).get_billable_size() - old_size));
+                     static_cast<int64_t>(shared_authority(authority(key.public_key.to_key_id())).get_billable_size() - old_size));
    trace = chain.control->push_transaction(cached, fc::time_point::maximum(), fc::microseconds::maximum(),
                                            base_tester::DEFAULT_BILLED_CPU_TIME_US, true, 0);
    BOOST_REQUIRE(!trace->except);
    chain.produce_block();
    BOOST_CHECK(chain.chain_has_transaction(trx.id()));
 
-   BOOST_CHECK(auth.get_permission({"alice"_n, "pqcustom"_n}).auth.to_authority() == authority(key.public_key));
+   BOOST_CHECK(auth.get_permission({"alice"_n, "pqcustom"_n}).auth.to_authority() == authority(key.public_key.to_key_id()));
+   const auto id = key.public_key.to_key_id();
+   auto update = [&](permission_name name, const authority& new_auth) {
+      auto tx = pq_updateauth(chain, name, new_auth);
+      tx.signatures = {key.sign(tx.sig_digest(chain.get_chain_id(), {}))};
+      return chain.push_transaction(tx);
+   };
+   BOOST_CHECK_THROW(update("newperm"_n, authority(id)), action_validate_exception);
+   BOOST_CHECK_THROW(update("pqcustom"_n, authority(wrong_key.public_key.to_key_id())), action_validate_exception);
+   const auto alternate = id.id_hash() == fc::crypto::key_hash::sha256 ? fc::crypto::key_hash::sha512 : fc::crypto::key_hash::sha256;
+   BOOST_CHECK_THROW(update("pqcustom"_n, authority(key.public_key.to_key_id(alternate))), action_validate_exception);
+   authority duplicate(2, {{key.public_key, 1}, {id, 1}});
+   BOOST_CHECK_THROW(update("pqcustom"_n, duplicate), action_validate_exception);
+   BOOST_REQUIRE(update("pqcustom"_n, authority(id)));
+   chain.produce_block();
+
    auto next = pq_updateauth(chain, "pqsecond"_n, authority(key.public_key));
+   BOOST_CHECK_THROW(auth.get_required_keys(next, {id}), authorization_exception);
    BOOST_CHECK(auth.get_required_keys(next, {key.public_key, wrong_key.public_key}) == flat_set<public_key_type>{key.public_key});
    next.signatures = {wrong_key.sign(next.sig_digest(chain.get_chain_id(), {}))};
    BOOST_CHECK_THROW(chain.push_transaction(next), unsatisfied_authorization);
@@ -196,6 +217,21 @@ BOOST_AUTO_TEST_CASE_TEMPLATE( falcon1024_authorization, TESTER, validating_test
    check_pq_authorization<falcon1024_test_key>(chain, builtin_protocol_feature_t::falcon1024_auth);
 } FC_LOG_AND_RETHROW() }
 
+BOOST_AUTO_TEST_CASE_TEMPLATE( mldsa65_authorization, TESTER, validating_testers ) { try {
+   TESTER chain( {}, nullptr, setup_policy::preactivate_feature_and_new_bios );
+   activate_mldsa87(chain);
+   activate_auth_feature(chain, builtin_protocol_feature_t::falcon1024_auth);
+   check_pq_authorization<mldsa65_test_key>(chain, builtin_protocol_feature_t::mldsa65_auth);
+} FC_LOG_AND_RETHROW() }
+
+BOOST_AUTO_TEST_CASE_TEMPLATE( falcon512_authorization, TESTER, validating_testers ) { try {
+   TESTER chain( {}, nullptr, setup_policy::preactivate_feature_and_new_bios );
+   activate_mldsa87(chain);
+   activate_auth_feature(chain, builtin_protocol_feature_t::falcon1024_auth);
+   activate_auth_feature(chain, builtin_protocol_feature_t::mldsa65_auth);
+   check_pq_authorization<falcon512_test_key>(chain, builtin_protocol_feature_t::falcon512_auth);
+} FC_LOG_AND_RETHROW() }
+
 template<typename Key>
 void check_pq_snapshot_permissions(tester& chain, const Key& key, builtin_protocol_feature_t feature) {
    // Snapshot restoration bypasses permission creation. Reject PQ state without the feature.
@@ -219,7 +255,7 @@ void check_pq_snapshot_permissions(tester& chain, const Key& key, builtin_protoc
    snapshotted_tester restored(chain.get_config(), std::make_shared<variant_snapshot_reader>(pq_state), 3);
    BOOST_REQUIRE(restored.control->is_builtin_activated(feature));
    BOOST_CHECK(restored.control->get_authorization_manager().get_permission({"alice"_n, config::active_name}).auth.to_authority()
-               == authority(key.public_key));
+               == authority(key.public_key.to_key_id()));
    auto trx = pq_updateauth(restored, "restored"_n, authority(key.public_key));
    trx.signatures = {key.sign(trx.sig_digest(restored.get_chain_id(), {}))};
    restored.push_transaction(trx);
@@ -286,6 +322,11 @@ BOOST_AUTO_TEST_CASE( mldsa87_transaction_memory ) { try {
 
 BOOST_AUTO_TEST_CASE( falcon1024_transaction_memory ) { try {
    check_pq_transaction_memory(falcon1024_test_key{}, fc::crypto::falcon1024::public_key_size, fc::crypto::falcon1024::signature_size);
+} FC_LOG_AND_RETHROW() }
+
+BOOST_AUTO_TEST_CASE( smaller_parameter_sets_transaction_memory ) { try {
+   check_pq_transaction_memory(mldsa65_test_key{}, fc::crypto::mldsa65::public_key_size, fc::crypto::mldsa65::signature_size);
+   check_pq_transaction_memory(falcon512_test_key{}, fc::crypto::falcon512::public_key_size, fc::crypto::falcon512::signature_size);
 } FC_LOG_AND_RETHROW() }
 
 template<typename Key>

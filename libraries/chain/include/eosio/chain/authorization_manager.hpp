@@ -121,6 +121,8 @@ namespace eosio { namespace chain {
          static std::function<void()> _noop_checktime;
 
       private:
+         void prepare_authority( authority& auth, const shared_authority* previous = nullptr )const;
+
          const controller&    _control;
          chainbase::database& _db;
 

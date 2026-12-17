@@ -144,26 +144,61 @@ namespace eosio { namespace chain {
    }
 
    bool authorization_manager::is_key_type_activated( size_t type )const {
-      if( type == fc::crypto::mldsa87::type_index )
-         return _control.is_builtin_activated( builtin_protocol_feature_t::mldsa87_auth );
-      if( type == fc::crypto::falcon1024::type_index )
-         return _control.is_builtin_activated( builtin_protocol_feature_t::falcon1024_auth );
+      switch( type ) {
+         case fc::crypto::mldsa87::type_index:
+            return _control.is_builtin_activated( builtin_protocol_feature_t::mldsa87_auth );
+         case fc::crypto::falcon1024::type_index:
+            return _control.is_builtin_activated( builtin_protocol_feature_t::falcon1024_auth );
+         case fc::crypto::mldsa65::type_index:
+            return _control.is_builtin_activated( builtin_protocol_feature_t::mldsa65_auth );
+         case fc::crypto::falcon512::type_index:
+            return _control.is_builtin_activated( builtin_protocol_feature_t::falcon512_auth );
+      }
       return type < _db.get<protocol_state_object>().num_supported_key_types;
    }
 
    void authorization_manager::validate_pq_permissions() const {
-      const bool mldsa87 = is_key_type_activated( fc::crypto::mldsa87::type_index );
-      const bool falcon1024 = is_key_type_activated( fc::crypto::falcon1024::type_index );
-      if( mldsa87 && falcon1024 )
-         return;
-
       for( const auto& permission : _db.get_index<permission_index>() ) {
-         for( const auto& key : permission.auth.keys ) {
-            EOS_ASSERT( mldsa87 || key.key.pubkey.index() != fc::crypto::mldsa87::type_index, unactivated_key_type,
-                        "ML-DSA-87 permission requires MLDSA87_AUTH" );
-            EOS_ASSERT( falcon1024 || key.key.pubkey.index() != fc::crypto::falcon1024::type_index, unactivated_key_type,
-                        "Falcon-1024 permission requires FALCON1024_AUTH" );
+         const auto& keys = permission.auth.keys;
+         for( const auto& k : keys ) {
+            if( k.key.pubkey.index() < fc::crypto::mldsa87::type_index )
+               continue;
+            const auto id = k.key.to_public_key();
+            EOS_ASSERT( is_key_type_activated(id.key_type()), unactivated_key_type,
+                        "Unactivated PQ key in permission" );
+            EOS_ASSERT( id.is_key_id() && fc::crypto::is_key_hash_allowed(id.key_type(), id.id_hash()),
+                        snapshot_exception, "Invalid PQ key ID in permission" );
          }
+      }
+   }
+
+   void authorization_manager::prepare_authority( authority& auth, const shared_authority* previous )const {
+      bool converted = false;
+      for( auto& entry : auth.keys ) {
+         auto& key = entry.key;
+         EOS_ASSERT( is_key_type_activated(key.key_type()), unactivated_key_type,
+                     "Unactivated key type used in permission" );
+         if( key.is_key_id() ) {
+            // updateauth replaces the entire authority. A retained reference must
+            // come from this exact permission, never from another account or role.
+            EOS_ASSERT( fc::crypto::is_key_hash_allowed(key.key_type(), key.id_hash()),
+                        action_validate_exception, "Unsupported key ID hash" );
+            EOS_ASSERT( previous && std::any_of(previous->keys.begin(), previous->keys.end(),
+                        [&](const auto& old) { return old.key == key; }),
+                        action_validate_exception, "Key ID must already belong to this permission" );
+         } else if( fc::crypto::is_pq_key(key.which()) ) {
+            key = key.to_key_id();
+            converted = true;
+         }
+      }
+
+      if( converted ) {
+         // Hash order can differ from public-key order. Full keys and retained
+         // IDs must not give the same signer two weights.
+         std::sort(auth.keys.begin(), auth.keys.end());
+         auto duplicate = std::adjacent_find(auth.keys.begin(), auth.keys.end(),
+                                             [](const auto& a, const auto& b) { return a.key == b.key; });
+         EOS_ASSERT( duplicate == auth.keys.end(), action_validate_exception, "Duplicate authority key" );
       }
    }
 
@@ -175,32 +210,7 @@ namespace eosio { namespace chain {
                                                                       time_point initial_creation_time
                                                                     )
    {
-      for(const key_weight& k: auth.keys)
-         EOS_ASSERT(is_key_type_activated(k.key.which()), unactivated_key_type,
-           "Unactivated key type used when creating permission");
-
-      auto creation_time = initial_creation_time;
-      if( creation_time == time_point() ) {
-         creation_time = _control.pending_block_time();
-      }
-
-      const auto& perm_usage = _db.create<permission_usage_object>([&](auto& p) {
-         p.last_used = creation_time;
-      });
-
-      const auto& perm = _db.create<permission_object>([&](auto& p) {
-         p.usage_id     = perm_usage.id;
-         p.parent       = parent;
-         p.owner        = account;
-         p.name         = name;
-         p.last_updated = creation_time;
-         p.auth         = auth;
-
-         if (auto dm_logger = _control.get_deep_mind_logger(is_trx_transient)) {
-            dm_logger->on_create_permission(p);
-         }
-      });
-      return perm;
+      return create_permission(account, name, parent, authority(auth), is_trx_transient, initial_creation_time);
    }
 
    const permission_object& authorization_manager::create_permission( account_name account,
@@ -211,9 +221,7 @@ namespace eosio { namespace chain {
                                                                       time_point initial_creation_time
                                                                     )
    {
-      for(const key_weight& k: auth.keys)
-         EOS_ASSERT(is_key_type_activated(k.key.which()), unactivated_key_type,
-           "Unactivated key type used when creating permission");
+      prepare_authority(auth);
 
       auto creation_time = initial_creation_time;
       if( creation_time == time_point() ) {
@@ -240,9 +248,8 @@ namespace eosio { namespace chain {
    }
 
    void authorization_manager::modify_permission( const permission_object& permission, const authority& auth, bool is_trx_transient ) {
-      for(const key_weight& k: auth.keys)
-         EOS_ASSERT(is_key_type_activated(k.key.which()), unactivated_key_type,
-           "Unactivated key type used when modifying permission");
+      auto updated = auth;
+      prepare_authority(updated, &permission.auth);
 
       _db.modify( permission, [&](permission_object& po) {
          auto dm_logger = _control.get_deep_mind_logger(is_trx_transient);
@@ -252,7 +259,7 @@ namespace eosio { namespace chain {
             old_permission = po;
          }
 
-         po.auth = auth;
+         po.auth = std::move(updated);
          po.last_updated = _control.pending_block_time();
 
          if (auto dm_logger = _control.get_deep_mind_logger(is_trx_transient)) {

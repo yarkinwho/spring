@@ -427,7 +427,9 @@ namespace eosio::chain_apis {
 
          // deduplicate inputs
          auto account_set = std::set<chain::permission_level>(args.accounts.begin(), args.accounts.end());
-         const auto key_set = std::set<chain::public_key_type>(args.keys.begin(), args.keys.end());
+         std::set<chain::public_key_type> key_set;
+         for (const auto& key : args.keys)
+            key_set.insert(fc::crypto::is_pq_key(key.which()) ? key.to_key_id() : key);
 
          /**
           * Add a range of results

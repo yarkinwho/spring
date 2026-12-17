@@ -42,6 +42,8 @@ enum class builtin_protocol_feature_t : uint32_t {
    reserved_private_fork_protocol_features = 500000,
    mldsa87_auth = 500001,
    falcon1024_auth = 500009,
+   mldsa65_auth = 500010,
+   falcon512_auth = 500011,
 };
 
 struct protocol_feature_subjective_restrictions {

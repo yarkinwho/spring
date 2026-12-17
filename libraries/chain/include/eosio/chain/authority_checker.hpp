@@ -39,6 +39,7 @@ namespace detail {
          vector<public_key_type>              provided_keys; // Making this a flat_set<public_key_type> causes runtime problems with utilities::filter_data_by_marker for some reason. TODO: Figure out why.
          flat_set<permission_level>           provided_permissions;
          vector<bool>                         _used_keys;
+         vector<std::pair<public_key_type, size_t>> key_ids;
          fc::microseconds                     provided_delay;
          uint16_t                             recursion_depth_limit;
 
@@ -59,6 +60,13 @@ namespace detail {
          ,recursion_depth_limit(recursion_depth_limit)
          {
             EOS_ASSERT( static_cast<bool>(checktime), authorization_exception, "checktime cannot be empty" );
+            // Keep the original key indices for get_required_keys and unused signature checks.
+            for( size_t i = 0; i < this->provided_keys.size(); ++i ) {
+               const auto& key = this->provided_keys[i];
+               EOS_ASSERT( !key.is_key_id(), authorization_exception, "A key ID cannot authorize a transaction" );
+               if( fc::crypto::is_pq_key(key.which()) )
+                  key_ids.emplace_back(key.to_key_id(), i);
+            }
          }
 
          enum permission_cache_status {
@@ -210,6 +218,13 @@ namespace detail {
 
             template<typename KeyWeight, typename = std::enable_if_t<detail::is_any_of_v<KeyWeight, shared_key_weight, key_weight>>>
             uint32_t operator()(const KeyWeight& permission) {
+               for( const auto& [id, index] : checker.key_ids ) {
+                  if( permission.key == id ) {
+                     checker._used_keys[index] = true;
+                     total_weight += permission.weight;
+                     return total_weight;
+                  }
+               }
                auto itr = boost::find( checker.provided_keys, permission.key );
                if( itr != checker.provided_keys.end() ) {
                   checker._used_keys[itr - checker.provided_keys.begin()] = true;
