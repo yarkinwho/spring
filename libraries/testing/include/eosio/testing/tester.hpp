@@ -474,7 +474,7 @@ namespace eosio::testing {
          void schedule_protocol_features_wo_preactivation(const vector<digest_type>& feature_digests);
          void preactivate_protocol_features(const vector<digest_type>& feature_digests);
          void preactivate_builtin_protocol_features(const std::vector<builtin_protocol_feature_t>& features);
-         void preactivate_all_builtin_protocol_features();
+         void preactivate_default_builtin_protocol_features();
          void preactivate_all_but_disable_deferred_trx();
          void preactivate_savanna_protocol_features();
 
@@ -613,7 +613,7 @@ namespace eosio::testing {
          uint32_t                                      lib_number {0}; // updated via irreversible_block signal
 
       private:
-         std::vector<builtin_protocol_feature_t> get_all_builtin_protocol_features();
+         std::vector<builtin_protocol_feature_t> get_default_builtin_protocol_features();
    };
 
    class tester : public base_tester {

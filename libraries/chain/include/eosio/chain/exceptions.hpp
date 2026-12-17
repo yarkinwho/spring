@@ -213,6 +213,8 @@ namespace eosio { namespace chain {
                                     3010015, "Key type is not a currently activated type" )
       FC_DECLARE_DERIVED_EXCEPTION( unactivated_signature_type,        chain_type_exception,
                                     3010016, "Signature type is not a currently activated type" )
+      FC_DECLARE_DERIVED_EXCEPTION( disabled_signature_type,           chain_type_exception,
+                                    3010017, "Transaction signature type is disabled" )
 
 
    FC_DECLARE_DERIVED_EXCEPTION( fork_database_exception, chain_exception,

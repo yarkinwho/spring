@@ -49,6 +49,10 @@ enum class builtin_protocol_feature_t : uint32_t {
    falcon1024_finality = 500008,
    mldsa65_finality = 500012,
    falcon512_finality = 500013,
+   disable_k1_transaction_signatures = 500004,
+   disable_r1_transaction_signatures = 500005,
+   disable_wa_transaction_signatures = 500006,
+   disable_mldsa87_transaction_signatures = 500007,
 };
 
 struct protocol_feature_subjective_restrictions {

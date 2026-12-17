@@ -281,7 +281,7 @@ namespace eosio::testing {
             if( policy == setup_policy::full_except_do_not_disable_deferred_trx ) {
                preactivate_all_but_disable_deferred_trx();
             } else {
-               preactivate_all_builtin_protocol_features();
+               preactivate_default_builtin_protocol_features();
             }
             produce_block();
             if (policy == setup_policy::full || policy == setup_policy::full_except_do_not_transition_to_savanna ) {
@@ -1457,10 +1457,19 @@ namespace eosio::testing {
       preactivate_protocol_features( preactivations );
    }
 
-   std::vector<builtin_protocol_feature_t> base_tester::get_all_builtin_protocol_features() {
+   std::vector<builtin_protocol_feature_t> base_tester::get_default_builtin_protocol_features() {
       std::vector<builtin_protocol_feature_t> builtins;
       for( const auto& f : builtin_protocol_feature_codenames ) {
-         builtins.push_back( f.first );
+         // Signature retirement requires explicit activation by the test.
+         switch( f.first ) {
+            case builtin_protocol_feature_t::disable_k1_transaction_signatures:
+            case builtin_protocol_feature_t::disable_r1_transaction_signatures:
+            case builtin_protocol_feature_t::disable_wa_transaction_signatures:
+            case builtin_protocol_feature_t::disable_mldsa87_transaction_signatures:
+               continue;
+            default:
+               builtins.push_back( f.first );
+         }
       }
 
       // Sorting is here to ensure a consistent order across platforms given that it is
@@ -1472,13 +1481,13 @@ namespace eosio::testing {
       return builtins;
    }
 
-   void base_tester::preactivate_all_builtin_protocol_features() {
-      preactivate_builtin_protocol_features( get_all_builtin_protocol_features() );
+   void base_tester::preactivate_default_builtin_protocol_features() {
+      preactivate_builtin_protocol_features( get_default_builtin_protocol_features() );
    }
 
    void base_tester::preactivate_all_but_disable_deferred_trx() {
       std::vector<builtin_protocol_feature_t> builtins;
-      for( const auto& f : get_all_builtin_protocol_features() ) {
+      for( const auto& f : get_default_builtin_protocol_features() ) {
          // Before deferred trxs feature is fully disabled, existing tests involving
          // deferred trxs need to be exercised to make sure existing behaviors are
          // maintained. Excluding DISABLE_DEFERRED_TRXS_STAGE_1 and DISABLE_DEFERRED_TRXS_STAGE_2

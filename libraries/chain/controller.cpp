@@ -3004,6 +3004,21 @@ struct controller_impl {
       return r;
    }
 
+   bool is_transaction_signature_type_disabled( size_t type )const {
+      switch( type ) {
+         case fc::get_index<signature_type::storage_type, fc::ecc::signature_shim>():
+            return is_builtin_activated( builtin_protocol_feature_t::disable_k1_transaction_signatures );
+         case fc::get_index<signature_type::storage_type, fc::crypto::r1::signature_shim>():
+            return is_builtin_activated( builtin_protocol_feature_t::disable_r1_transaction_signatures );
+         case fc::get_index<signature_type::storage_type, fc::crypto::webauthn::signature>():
+            return is_builtin_activated( builtin_protocol_feature_t::disable_wa_transaction_signatures );
+         case fc::crypto::mldsa87::type_index:
+            return is_builtin_activated( builtin_protocol_feature_t::disable_mldsa87_transaction_signatures );
+         default:
+            return false;
+      }
+   }
+
    /**
     *  This is the entry point for new transactions to the block state. It will check authorization and
     *  determine whether to execute it now or to delay it. Lastly it inserts a transaction receipt into
@@ -3060,6 +3075,10 @@ struct controller_impl {
 
          try {
             for( const auto& sig : trn.signatures ) {
+               // Recheck at execution even when signature recovery or authorization is skipped.
+               EOS_ASSERT( !is_transaction_signature_type_disabled( sig.which() ), disabled_signature_type,
+                           "Transaction signatures of type ${type} are disabled",
+                           ("type", fc::crypto::config::signature_prefix[sig.which()]) );
                EOS_ASSERT( !fc::crypto::is_pq_key(sig.which()) || authorization.is_key_type_activated(sig.which()),
                            unactivated_signature_type, "Unactivated PQ transaction signature" );
             }

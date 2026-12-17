@@ -562,6 +562,74 @@ trailing NUL. This feature does not enable Falcon account or producer keys.
 */
             {builtin_protocol_feature_t::savanna}
          } )
+         (  builtin_protocol_feature_t::disable_k1_transaction_signatures, builtin_protocol_feature_spec{
+            "DISABLE_K1_TRANSACTION_SIGNATURES",
+            fc::variant("433f615dcd11a67c709c0faf07157ae2078da61a44f57d7d9be97efa1a8db4f9").as<digest_type>(),
+            // SHA256 hash of the raw message below within the comment delimiters (exclude newline after /*) (do not modify message below).
+/*
+Builtin protocol feature: DISABLE_K1_TRANSACTION_SIGNATURES
+Depends on: PREACTIVATE_FEATURE
+
+Rejects transactions containing a K1 signature from the activation block onward,
+including unused or additional signatures. The check also applies when signature
+recovery or authorization checks are skipped. Earlier blocks retain their rules.
+Does not restrict permission registration, producer authorities, finalizer policies,
+block signatures, cryptographic intrinsics, or execution of previously accepted
+deferred transactions. Does not provide a reactivation operation.
+*/
+            {builtin_protocol_feature_t::preactivate_feature}
+         } )
+         (  builtin_protocol_feature_t::disable_r1_transaction_signatures, builtin_protocol_feature_spec{
+            "DISABLE_R1_TRANSACTION_SIGNATURES",
+            fc::variant("eb7cb4d0478c3ae2ec045183c61fa9e2f46755a5212835d8abc6710604d43fa8").as<digest_type>(),
+            // SHA256 hash of the raw message below within the comment delimiters (exclude newline after /*) (do not modify message below).
+/*
+Builtin protocol feature: DISABLE_R1_TRANSACTION_SIGNATURES
+Depends on: PREACTIVATE_FEATURE
+
+Rejects transactions containing a R1 signature from the activation block onward,
+including unused or additional signatures. The check also applies when signature
+recovery or authorization checks are skipped. Earlier blocks retain their rules.
+Does not restrict permission registration, producer authorities, finalizer policies,
+block signatures, cryptographic intrinsics, or execution of previously accepted
+deferred transactions. Does not provide a reactivation operation.
+*/
+            {builtin_protocol_feature_t::preactivate_feature}
+         } )
+         (  builtin_protocol_feature_t::disable_wa_transaction_signatures, builtin_protocol_feature_spec{
+            "DISABLE_WA_TRANSACTION_SIGNATURES",
+            fc::variant("466cbaeff57e517430baafacce1b40b1db63b9f2880a8001d4b56f542625dbc4").as<digest_type>(),
+            // SHA256 hash of the raw message below within the comment delimiters (exclude newline after /*) (do not modify message below).
+/*
+Builtin protocol feature: DISABLE_WA_TRANSACTION_SIGNATURES
+Depends on: WEBAUTHN_KEY
+
+Rejects transactions containing a WA signature from the activation block onward,
+including unused or additional signatures. The check also applies when signature
+recovery or authorization checks are skipped. Earlier blocks retain their rules.
+Does not restrict permission registration, producer authorities, finalizer policies,
+block signatures, cryptographic intrinsics, or execution of previously accepted
+deferred transactions. Does not provide a reactivation operation.
+*/
+            {builtin_protocol_feature_t::webauthn_key}
+         } )
+         (  builtin_protocol_feature_t::disable_mldsa87_transaction_signatures, builtin_protocol_feature_spec{
+            "DISABLE_MLDSA87_TRANSACTION_SIGNATURES",
+            fc::variant("13d4c15dfd5dc93b5524bc051522469ffa796f04fa8911192dc2a7ed84bd0e52").as<digest_type>(),
+            // SHA256 hash of the raw message below within the comment delimiters (exclude newline after /*) (do not modify message below).
+/*
+Builtin protocol feature: DISABLE_MLDSA87_TRANSACTION_SIGNATURES
+Depends on: MLDSA87_AUTH
+
+Rejects transactions containing an MLDSA87 signature from the activation block onward,
+including unused or additional signatures. The check also applies when signature
+recovery or authorization checks are skipped. Earlier blocks retain their rules.
+Does not restrict permission registration, producer authorities, finalizer policies,
+block signatures, cryptographic intrinsics, or execution of previously accepted
+deferred transactions. Does not provide a reactivation operation.
+*/
+            {builtin_protocol_feature_t::mldsa87_auth}
+         } )
    ;
 
 

@@ -162,7 +162,7 @@ BOOST_AUTO_TEST_CASE( get_consensus_parameters ) try {
 
    BOOST_TEST(!parms.wasm_config);
 
-   t.preactivate_all_builtin_protocol_features();
+   t.preactivate_default_builtin_protocol_features();
    t.produce_block();
 
    parms = plugin.get_consensus_parameters({}, fc::time_point::maximum());
