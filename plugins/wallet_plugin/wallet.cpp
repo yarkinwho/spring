@@ -185,6 +185,10 @@ public:
          priv_key = fc::crypto::private_key::generate_mldsa87();
       else if(key_type == "FALCON1024")
          priv_key = fc::crypto::private_key::generate_falcon1024();
+      else if(key_type == "MLDSA65")
+         priv_key = fc::crypto::private_key::generate_mldsa65();
+      else if(key_type == "FALCON512")
+         priv_key = fc::crypto::private_key::generate_falcon512();
       else
          EOS_THROW(chain::unsupported_key_type_exception, "Key type \"${kt}\" not supported by software wallet", ("kt", key_type));
 

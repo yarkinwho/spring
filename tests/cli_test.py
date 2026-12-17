@@ -156,12 +156,14 @@ def cleos_pq_test():
             (['--type', 'MLDSA87'], 'PVT_MLDSA87_', 'PUB_MLDSA87_'),
             (['--type', 'mldsa87'], 'PVT_MLDSA87_', 'PUB_MLDSA87_'),
             (['--type', 'FALCON1024'], 'PVT_FALCON1024_', 'PUB_FALCON1024_'),
-            (['--type', 'falcon1024'], 'PVT_FALCON1024_', 'PUB_FALCON1024_')]:
+            (['--type', 'falcon1024'], 'PVT_FALCON1024_', 'PUB_FALCON1024_'),
+            (['--type', 'mldsa65'], 'PVT_MLDSA65_', 'PUB_MLDSA65_'),
+            (['--type', 'falcon512'], 'PVT_FALCON512_', 'PUB_FALCON512_')]:
         output = subprocess.check_output(cleos + ['create', 'key', '--to-console'] + options).decode()
         keys = dict(line.split(': ', 1) for line in output.strip().splitlines())
         assert(keys['Private key'].startswith(private_prefix))
         assert(keys['Public key'].startswith(public_prefix))
-        if private_prefix in ['PVT_MLDSA87_', 'PVT_FALCON1024_']:
+        if private_prefix in ['PVT_MLDSA87_', 'PVT_FALCON1024_', 'PVT_MLDSA65_', 'PVT_FALCON512_']:
             pq_keys[private_prefix] = keys['Private key']
 
     for options in [['--type', 'unknown'], ['--type', 'MLDSA87', '--r1'],
@@ -171,7 +173,7 @@ def cleos_pq_test():
         assert(result.returncode != 0)
         assert(b'Private key:' not in result.stdout)
 
-    assert(len(pq_keys) == 2)
+    assert(len(pq_keys) == 4)
     packed_trx = json.dumps({'signatures': [], 'compression': 'none',
                             'packed_context_free_data': '', 'packed_trx': '00' * 16})
     for prefix, key in pq_keys.items():

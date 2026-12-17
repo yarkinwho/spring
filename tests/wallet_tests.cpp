@@ -188,7 +188,7 @@ BOOST_AUTO_TEST_CASE(wallet_manager_test)
    wm.lock("testgen");
    std::filesystem::remove("testgen.wallet");
 
-   const string test_key_create_types[] = {"K1", "R1", "MLDSA87", "FALCON1024", "k1", "mldsa87", "falcon1024", ""};
+   const string test_key_create_types[] = {"K1", "R1", "MLDSA87", "FALCON1024", "MLDSA65", "FALCON512", "k1", "mldsa87", "falcon1024", ""};
    for(const string& key_type_to_create : test_key_create_types) {
       string pw = wm.create("testgen");
 
@@ -292,6 +292,16 @@ BOOST_AUTO_TEST_CASE(wallet_mldsa87_test)
 BOOST_AUTO_TEST_CASE(wallet_falcon1024_test)
 { try {
    check_pq_wallet("FALCON1024", private_key_type::generate_falcon1024());
+} FC_LOG_AND_RETHROW() }
+
+BOOST_AUTO_TEST_CASE(wallet_mldsa65_test)
+{ try {
+   check_pq_wallet("MLDSA65", private_key_type::generate_mldsa65());
+} FC_LOG_AND_RETHROW() }
+
+BOOST_AUTO_TEST_CASE(wallet_falcon512_test)
+{ try {
+   check_pq_wallet("FALCON512", private_key_type::generate_falcon512());
 } FC_LOG_AND_RETHROW() }
 
 /// Test wallet manager

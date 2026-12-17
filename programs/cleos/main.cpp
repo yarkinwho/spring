@@ -250,9 +250,7 @@ void add_standard_transaction_options(CLI::App* cmd, string default_permission =
 }
 
 bool is_public_key_str(const std::string& potential_key_str) {
-   return boost::istarts_with(potential_key_str, "EOS") || boost::istarts_with(potential_key_str, "PUB_R1") ||
-          boost::istarts_with(potential_key_str, "PUB_K1") || boost::istarts_with(potential_key_str, "PUB_WA") ||
-          boost::istarts_with(potential_key_str, "PUB_MLDSA87_") || boost::istarts_with(potential_key_str, "PUB_FALCON1024_");
+   return boost::istarts_with(potential_key_str, "EOS") || boost::istarts_with(potential_key_str, "PUB_");
 }
 
 class signing_keys_option {
@@ -2882,6 +2880,10 @@ int main( int argc, char** argv ) {
          pk = private_key_type::generate_mldsa87();
       else if (create_key_type == "FALCON1024")
          pk = private_key_type::generate_falcon1024();
+      else if (create_key_type == "MLDSA65")
+         pk = private_key_type::generate_mldsa65();
+      else if (create_key_type == "FALCON512")
+         pk = private_key_type::generate_falcon512();
       else if (r1 || create_key_type == "R1")
          pk = private_key_type::generate_r1();
       else
@@ -2900,8 +2902,8 @@ int main( int argc, char** argv ) {
       }
    });
    create_key->add_flag( "--r1", r1, "Generate a key using the R1 curve (iPhone), instead of the K1 curve (Bitcoin)"  );
-   create_key->add_option("--type", create_key_type, localized("Key type to create (K1/R1/MLDSA87/FALCON1024)"))->capture_default_str()
-             ->transform(CLI::IsMember({"K1", "R1", "MLDSA87", "FALCON1024"}, CLI::ignore_case))->excludes("--r1");
+   create_key->add_option("--type", create_key_type, localized("Key type to create (K1/R1/MLDSA87/FALCON1024/MLDSA65/FALCON512)"))->capture_default_str()
+             ->transform(CLI::IsMember({"K1", "R1", "MLDSA87", "FALCON1024", "MLDSA65", "FALCON512"}, CLI::ignore_case))->excludes("--r1");
    create_key->add_option("-f,--file", key_file, localized("Name of file to write private/public key output to. (Must be set, unless \"--to-console\" is passed"));
    create_key->add_flag( "--to-console", print_console, localized("Print private/public keys to console."));
 
@@ -3823,8 +3825,8 @@ int main( int argc, char** argv ) {
    string wallet_create_key_type;
    auto createKeyInWallet = wallet->add_subcommand("create_key", localized("Create private key within wallet"));
    createKeyInWallet->add_option("-n,--name", wallet_name, localized("The name of the wallet to create key into"))->capture_default_str();
-   createKeyInWallet->add_option("key_type", wallet_create_key_type, localized("Key type to create (K1/R1/MLDSA87/FALCON1024)"))
-                    ->type_name("K1/R1/MLDSA87/FALCON1024")->capture_default_str();
+   createKeyInWallet->add_option("key_type", wallet_create_key_type, localized("Key type to create (K1/R1/MLDSA87/FALCON1024/MLDSA65/FALCON512)"))
+                    ->type_name("K1/R1/MLDSA87/FALCON1024/MLDSA65/FALCON512")->capture_default_str();
    createKeyInWallet->callback([&wallet_name, &wallet_create_key_type] {
       //an empty key type is allowed -- it will let the underlying wallet pick which type it prefers
       fc::variants vs = {fc::variant(wallet_name), fc::variant(wallet_create_key_type)};
