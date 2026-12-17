@@ -13,6 +13,7 @@ import time
 import shlex
 import shutil
 import signal
+import tempfile
 from pathlib import Path
 
 from TestHarness import Account, Node, ReturnType, Utils, WalletMgr
@@ -142,48 +143,62 @@ def cleos_sign_test():
     assert(b'signatures' in output)
     assert(b'"signatures": []' not in output)
 
-def cleos_mldsa87_test():
+def cleos_pq_test():
     """Test key selection and offline PQ signing without a wallet or node."""
     cleos = ['./programs/cleos/cleos', '--no-auto-keosd']
     chain = 'cf057bbfb72640471fd910bcb67639c22df9f92470936cddc1ade0e2f2e7dc4f'
-    key = None
+    pq_keys = {}
     for options, private_prefix, public_prefix in [
             ([], '5', 'EOS'),
             (['--r1'], 'PVT_R1_', 'PUB_R1_'),
             (['--type', 'K1'], '5', 'EOS'),
             (['--type', 'R1'], 'PVT_R1_', 'PUB_R1_'),
             (['--type', 'MLDSA87'], 'PVT_MLDSA87_', 'PUB_MLDSA87_'),
-            (['--type', 'mldsa87'], 'PVT_MLDSA87_', 'PUB_MLDSA87_')]:
+            (['--type', 'mldsa87'], 'PVT_MLDSA87_', 'PUB_MLDSA87_'),
+            (['--type', 'FALCON1024'], 'PVT_FALCON1024_', 'PUB_FALCON1024_'),
+            (['--type', 'falcon1024'], 'PVT_FALCON1024_', 'PUB_FALCON1024_')]:
         output = subprocess.check_output(cleos + ['create', 'key', '--to-console'] + options).decode()
         keys = dict(line.split(': ', 1) for line in output.strip().splitlines())
         assert(keys['Private key'].startswith(private_prefix))
         assert(keys['Public key'].startswith(public_prefix))
-        if private_prefix == 'PVT_MLDSA87_':
-            key = keys['Private key']
+        if private_prefix in ['PVT_MLDSA87_', 'PVT_FALCON1024_']:
+            pq_keys[private_prefix] = keys['Private key']
 
-    for options in [['--type', 'unknown'], ['--type', 'MLDSA87', '--r1'], ['--type', 'R1', '--r1']]:
+    for options in [['--type', 'unknown'], ['--type', 'MLDSA87', '--r1'],
+                    ['--type', 'FALCON1024', '--r1'], ['--type', 'R1', '--r1']]:
         result = subprocess.run(cleos + ['create', 'key', '--to-console'] + options,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         assert(result.returncode != 0)
         assert(b'Private key:' not in result.stdout)
 
-    assert(key is not None)
+    assert(len(pq_keys) == 2)
     packed_trx = json.dumps({'signatures': [], 'compression': 'none',
                             'packed_context_free_data': '', 'packed_trx': '00' * 16})
-    for trx in ['{}', packed_trx]:
-        output = subprocess.check_output(cleos + ['sign', '-c', chain, '-k', trx],
-                                         input=key.encode(), stderr=subprocess.DEVNULL)
-        signed = json.loads(output)
-        assert(len(signed['signatures']) == 1)
-        assert(signed['signatures'][0].startswith('SIG_MLDSA87_'))
-        if trx == packed_trx:
-            assert(signed['packed_trx'] == '00' * 16)
+    for prefix, key in pq_keys.items():
+        for trx in ['{}', packed_trx]:
+            output = subprocess.check_output(cleos + ['sign', '-c', chain, '-k', trx],
+                                             input=key.encode(), stderr=subprocess.DEVNULL)
+            signed = json.loads(output)
+            assert(len(signed['signatures']) == 1)
+            assert(signed['signatures'][0].startswith(prefix.replace('PVT_', 'SIG_')))
+            if trx == packed_trx:
+                assert(signed['packed_trx'] == '00' * 16)
 
-    invalid_key = key[:-1] + ('1' if key[-1] != '1' else '2')
-    result = subprocess.run(cleos + ['sign', '-c', chain, '-k', '{}'],
-                            input=invalid_key.encode(), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    assert(result.returncode != 0)
-    assert(invalid_key.encode() not in result.stderr)
+        invalid_key = key[:-1] + ('1' if key[-1] != '1' else '2')
+        result = subprocess.run(cleos + ['--verbose', 'sign', '-c', chain, '-k', '{}'],
+                                input=invalid_key.encode(), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        assert(result.returncode != 0)
+        assert(key[:40].encode() not in result.stdout + result.stderr)
+
+        # A failed wallet import must not dump the request containing the private key.
+        with tempfile.TemporaryDirectory() as directory:
+            wallet_url = 'unix://' + directory + '/missing.sock'
+            result = subprocess.run(cleos + ['--wallet-url', wallet_url, '--print-request', '--http-trace',
+                                             'wallet', 'import', '--private-key'],
+                                    input=(key + '\n').encode(), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            assert(result.returncode != 0)
+            assert(b'Failed http request' in result.stderr)
+            assert(key[:40].encode() not in result.stdout + result.stderr)
 
 def processCleosCommand(cmd):
     outs = None
@@ -468,7 +483,7 @@ cli11_bugfix_test()
 
 cli11_optional_option_arg_test()
 cleos_sign_test()
-cleos_mldsa87_test()
+cleos_pq_test()
 
 cleos_abi_file_test()
 abi_file_with_nodeos_test()

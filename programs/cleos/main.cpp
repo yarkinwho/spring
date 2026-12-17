@@ -77,7 +77,10 @@ Options:
 #include <fc/io/json.hpp>
 #include <fc/io/console.hpp>
 #include <fc/exception/exception.hpp>
+#include <fc/scoped_exit.hpp>
 #include <fc/variant_object.hpp>
+
+#include <openssl/mem.h>
 
 #include <eosio/chain/name.hpp>
 #include <eosio/chain/config.hpp>
@@ -249,7 +252,7 @@ void add_standard_transaction_options(CLI::App* cmd, string default_permission =
 bool is_public_key_str(const std::string& potential_key_str) {
    return boost::istarts_with(potential_key_str, "EOS") || boost::istarts_with(potential_key_str, "PUB_R1") ||
           boost::istarts_with(potential_key_str, "PUB_K1") || boost::istarts_with(potential_key_str, "PUB_WA") ||
-          boost::istarts_with(potential_key_str, "PUB_MLDSA87_");
+          boost::istarts_with(potential_key_str, "PUB_MLDSA87_") || boost::istarts_with(potential_key_str, "PUB_FALCON1024_");
 }
 
 class signing_keys_option {
@@ -390,6 +393,23 @@ void prompt_for_wallet_password(string& pw, const string& name) {
       fc::set_console_echo(false);
       std::getline( std::cin, pw, '\n' );
       fc::set_console_echo(true);
+   }
+}
+
+private_key_type read_private_key(string& text, std::ostream& prompt) {
+   auto clear_key = fc::make_scoped_exit([&]() { OPENSSL_cleanse(text.data(), text.size()); });
+   if (text.empty()) {
+      prompt << localized("private key: ");
+      // Avoid reallocating the input buffer while reading a full Falcon-1024 private key.
+      text.reserve(4096);
+      fc::set_console_echo(false);
+      auto restore_echo = fc::make_scoped_exit([]() { fc::set_console_echo(true); });
+      std::getline(std::cin, text);
+   }
+   try {
+      return private_key_type(text);
+   } catch (...) {
+      EOS_THROW(private_key_type_exception, "Invalid private key")
    }
 }
 
@@ -2860,25 +2880,28 @@ int main( int argc, char** argv ) {
       private_key_type pk;
       if (create_key_type == "MLDSA87")
          pk = private_key_type::generate_mldsa87();
+      else if (create_key_type == "FALCON1024")
+         pk = private_key_type::generate_falcon1024();
       else if (r1 || create_key_type == "R1")
          pk = private_key_type::generate_r1();
       else
          pk = private_key_type::generate();
       auto privs = pk.to_string({});
+      auto clear_key = fc::make_scoped_exit([&]() { OPENSSL_cleanse(privs.data(), privs.size()); });
       auto pubs  = pk.get_public_key().to_string({});
       if (print_console) {
-         std::cout << localized("Private key: ${key}", ("key",  privs) ) << std::endl;
+         std::cout << localized("Private key: ") << privs << std::endl;
          std::cout << localized("Public key: ${key}", ("key", pubs ) ) << std::endl;
       } else {
          std::cerr << localized("saving keys to ${filename}", ("filename", key_file)) << std::endl;
          std::ofstream out( key_file.c_str() );
-         out << localized("Private key: ${key}", ("key",  privs) ) << std::endl;
+         out << localized("Private key: ") << privs << std::endl;
          out << localized("Public key: ${key}", ("key", pubs ) ) << std::endl;
       }
    });
    create_key->add_flag( "--r1", r1, "Generate a key using the R1 curve (iPhone), instead of the K1 curve (Bitcoin)"  );
-   create_key->add_option("--type", create_key_type, localized("Key type to create (K1/R1/MLDSA87)"))->capture_default_str()
-             ->transform(CLI::IsMember({"K1", "R1", "MLDSA87"}, CLI::ignore_case))->excludes("--r1");
+   create_key->add_option("--type", create_key_type, localized("Key type to create (K1/R1/MLDSA87/FALCON1024)"))->capture_default_str()
+             ->transform(CLI::IsMember({"K1", "R1", "MLDSA87", "FALCON1024"}, CLI::ignore_case))->excludes("--r1");
    create_key->add_option("-f,--file", key_file, localized("Name of file to write private/public key output to. (Must be set, unless \"--to-console\" is passed"));
    create_key->add_flag( "--to-console", print_console, localized("Print private/public keys to console."));
 
@@ -3769,19 +3792,7 @@ int main( int argc, char** argv ) {
    importWallet->add_option("-n,--name", wallet_name, localized("The name of the wallet to import key into"));
    importWallet->add_option("--private-key", wallet_key_str, localized("Private key in WIF or PVT format to import"))->expected(0, 1);
    importWallet->callback([&wallet_name, &wallet_key_str] {
-      if( wallet_key_str.size() == 0 ) {
-         std::cout << localized("private key: ");
-         fc::set_console_echo(false);
-         std::getline( std::cin, wallet_key_str, '\n' );
-         fc::set_console_echo(true);
-      }
-
-      private_key_type wallet_key;
-      try {
-         wallet_key = private_key_type( wallet_key_str );
-      } catch (...) {
-         EOS_THROW(private_key_type_exception, "Invalid private key")
-      }
+      auto wallet_key = read_private_key(wallet_key_str, std::cout);
       public_key_type pubkey = wallet_key.get_public_key();
 
       fc::variants vs = {fc::variant(wallet_name), fc::variant(wallet_key)};
@@ -3812,7 +3823,8 @@ int main( int argc, char** argv ) {
    string wallet_create_key_type;
    auto createKeyInWallet = wallet->add_subcommand("create_key", localized("Create private key within wallet"));
    createKeyInWallet->add_option("-n,--name", wallet_name, localized("The name of the wallet to create key into"))->capture_default_str();
-   createKeyInWallet->add_option("key_type", wallet_create_key_type, localized("Key type to create (K1/R1/MLDSA87)"))->type_name("K1/R1/MLDSA87")->capture_default_str();
+   createKeyInWallet->add_option("key_type", wallet_create_key_type, localized("Key type to create (K1/R1/MLDSA87/FALCON1024)"))
+                    ->type_name("K1/R1/MLDSA87/FALCON1024")->capture_default_str();
    createKeyInWallet->callback([&wallet_name, &wallet_create_key_type] {
       //an empty key type is allowed -- it will let the underlying wallet pick which type it prefers
       fc::variants vs = {fc::variant(wallet_name), fc::variant(wallet_create_key_type)};
@@ -3917,16 +3929,7 @@ int main( int argc, char** argv ) {
          fc::variant keys_var(flat_set<public_key_type>{ pub_key });
          sign_transaction(trx, keys_var, *chain_id);
       } else {
-         if( str_private_key.size() == 0 ) {
-            std::cerr << localized("private key: ");
-            fc::set_console_echo(false);
-            std::getline( std::cin, str_private_key, '\n' );
-            fc::set_console_echo(true);
-         }
-         private_key_type priv_key;
-         try {
-            priv_key = private_key_type(str_private_key);
-         } EOS_RETHROW_EXCEPTIONS(private_key_type_exception, "Invalid private key")
+         auto priv_key = read_private_key(str_private_key, std::cerr);
          trx.sign(priv_key, *chain_id);
       }
 

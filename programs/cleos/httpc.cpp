@@ -25,9 +25,12 @@ namespace eosio { namespace client { namespace http {
 
 fc::variant do_http_call(const config_t& config, const std::string& base_uri, const std::string& path,
                             const fc::variant& postdata) {
+   // Wallet diagnostics must not copy private keys or passwords to stderr.
+   const bool sensitive = path == wallet_import_key || path == wallet_list_keys || path == wallet_create ||
+                          path == wallet_unlock || path == wallet_remove_key;
    std::string postjson;
    if (!postdata.is_null()) {
-      if (config.print_request) {
+      if (config.print_request && !sensitive) {
          postjson = fc::json::to_pretty_string(postdata);
          std::cerr << "REQUEST:\n"
                      << "---------------------\n"
@@ -39,7 +42,7 @@ fc::variant do_http_call(const config_t& config, const std::string& base_uri, co
    }
 
    auto [status_code, re] = do_http_post(base_uri, path, config.headers, postjson, !config.no_verify_cert,
-                                          config.verbose, config.trace);
+                                          config.verbose && !sensitive, config.trace && !sensitive);
 
    fc::variant response_result;
    bool        print_response = config.print_response;
@@ -50,7 +53,7 @@ fc::variant do_http_call(const config_t& config, const std::string& base_uri, co
       print_response = true;
    }
 
-   if( print_response ) {
+   if( print_response && !sensitive ) {
       std::cerr << "RESPONSE:" << std::endl
                 << "---------------------" << std::endl
                 << ( response_result.is_null() ? re : fc::json::to_pretty_string( response_result ) ) << std::endl
@@ -87,7 +90,7 @@ fc::variant do_http_call(const config_t& config, const std::string& base_uri, co
    }
 
    EOS_ASSERT( status_code == 200 && !response_result.is_null(), http_request_fail,
-               "Error code ${c}\n: ${msg}\n", ("c", status_code)("msg", re) );
+               "Error code ${c}\n: ${msg}\n", ("c", status_code)("msg", sensitive ? "[redacted]" : re) );
    return response_result;
    }
 }}}

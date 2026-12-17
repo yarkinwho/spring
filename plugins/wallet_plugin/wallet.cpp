@@ -145,9 +145,8 @@ public:
    // given account name.
    // @returns true if the key matches a current active/owner/memo key for the named
    //          account, false otherwise (but it is stored either way)
-   bool import_key(string wif_key)
+   bool import_key(const private_key_type& priv)
    {
-      private_key_type priv(wif_key);
       eosio::chain::public_key_type wif_pub_key = priv.get_public_key();
 
       auto itr = _keys.find(wif_pub_key);
@@ -184,10 +183,12 @@ public:
          priv_key = fc::crypto::private_key::generate<fc::crypto::r1::private_key_shim>();
       else if(key_type == "MLDSA87")
          priv_key = fc::crypto::private_key::generate_mldsa87();
+      else if(key_type == "FALCON1024")
+         priv_key = fc::crypto::private_key::generate_falcon1024();
       else
          EOS_THROW(chain::unsupported_key_type_exception, "Key type \"${kt}\" not supported by software wallet", ("kt", key_type));
 
-      import_key(priv_key.to_string({}));
+      import_key(priv_key);
       return priv_key.get_public_key().to_string({});
    }
 
@@ -286,9 +287,10 @@ string soft_wallet::get_wallet_filename() const
 
 bool soft_wallet::import_key(string wif_key)
 {
+   auto clear_key = fc::make_scoped_exit([&]() { OPENSSL_cleanse(wif_key.data(), wif_key.size()); });
    EOS_ASSERT(!is_locked(), wallet_locked_exception, "Unable to import key on a locked wallet");
 
-   if( my->import_key(wif_key) )
+   if( my->import_key(private_key_type(wif_key)) )
    {
       save_wallet_file();
       return true;

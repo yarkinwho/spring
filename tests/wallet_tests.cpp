@@ -188,7 +188,7 @@ BOOST_AUTO_TEST_CASE(wallet_manager_test)
    wm.lock("testgen");
    std::filesystem::remove("testgen.wallet");
 
-   const string test_key_create_types[] = {"K1", "R1", "MLDSA87", "k1", "mldsa87", ""};
+   const string test_key_create_types[] = {"K1", "R1", "MLDSA87", "FALCON1024", "k1", "mldsa87", "falcon1024", ""};
    for(const string& key_type_to_create : test_key_create_types) {
       string pw = wm.create("testgen");
 
@@ -213,14 +213,12 @@ BOOST_AUTO_TEST_CASE(wallet_manager_test)
 
 } FC_LOG_AND_RETHROW() }
 
-BOOST_AUTO_TEST_CASE(wallet_mldsa87_test)
-{ try {
+static void check_pq_wallet(const string& key_type, const private_key_type& imported_key) {
    using namespace eosio::wallet;
 
    fc::temp_directory dir;
-   auto imported_key = private_key_type::generate_mldsa87();
    auto imported_pub = imported_key.get_public_key();
-   auto digest = fc::sha256::hash("ML-DSA-87 wallet test");
+   auto digest = fc::sha256::hash(key_type + " wallet test");
    auto chain_id = genesis_state().compute_chain_id();
    public_key_type generated_pub;
    private_key_type generated_key;
@@ -230,9 +228,13 @@ BOOST_AUTO_TEST_CASE(wallet_mldsa87_test)
       wallet_manager wm;
       wm.set_dir(dir.path());
       password = wm.create("pq");
-      generated_pub = public_key_type(wm.create_key("pq", "MLDSA87"));
+      generated_pub = public_key_type(wm.create_key("pq", key_type));
       generated_key = wm.list_keys("pq", password).at(generated_pub);
-      BOOST_CHECK_EQUAL(0u, generated_key.to_string({}).find("PVT_MLDSA87_"));
+      BOOST_CHECK_EQUAL(0u, generated_key.to_string({}).find("PVT_" + key_type + "_"));
+      BOOST_CHECK_EQUAL(0u, generated_pub.to_string({}).find("PUB_" + key_type + "_"));
+      auto invalid = imported_key.to_string({});
+      invalid.back() = invalid.back() == '1' ? '2' : '1';
+      BOOST_CHECK_THROW(wm.import_key("pq", invalid), fc::parse_error_exception);
       wm.import_key("pq", imported_key.to_string({}));
       BOOST_CHECK_THROW(wm.import_key("pq", imported_key.to_string({})), chain::key_exist_exception);
       BOOST_CHECK_EQUAL(2u, wm.get_public_keys().size());
@@ -240,7 +242,7 @@ BOOST_AUTO_TEST_CASE(wallet_mldsa87_test)
 
       wm.lock("pq");
       BOOST_CHECK_THROW(wm.sign_digest(digest, imported_pub), chain::wallet_missing_pub_key_exception);
-      BOOST_CHECK_THROW(wm.create_key("pq", "MLDSA87"), chain::wallet_locked_exception);
+      BOOST_CHECK_THROW(wm.create_key("pq", key_type), chain::wallet_locked_exception);
       BOOST_CHECK_THROW(wm.list_keys("pq", password), chain::wallet_locked_exception);
       BOOST_CHECK_THROW(wm.unlock("pq", "wrong password"), chain::wallet_invalid_password_exception);
       wm.unlock("pq", password);
@@ -280,7 +282,16 @@ BOOST_AUTO_TEST_CASE(wallet_mldsa87_test)
    BOOST_CHECK_EQUAL(1u, wm.get_public_keys().size());
    BOOST_CHECK_THROW(wm.sign_digest(digest, imported_pub), chain::wallet_missing_pub_key_exception);
    BOOST_CHECK(public_key_type(wm.sign_digest(digest, generated_pub), digest) == generated_pub);
+}
 
+BOOST_AUTO_TEST_CASE(wallet_mldsa87_test)
+{ try {
+   check_pq_wallet("MLDSA87", private_key_type::generate_mldsa87());
+} FC_LOG_AND_RETHROW() }
+
+BOOST_AUTO_TEST_CASE(wallet_falcon1024_test)
+{ try {
+   check_pq_wallet("FALCON1024", private_key_type::generate_falcon1024());
 } FC_LOG_AND_RETHROW() }
 
 /// Test wallet manager

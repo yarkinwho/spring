@@ -20,6 +20,7 @@ namespace eosio {
 
 using namespace eosio;
 
+// Wallet request bodies can contain private keys or passwords. Keep them out of error logs.
 #define CALL_WITH_400(api_name, api_handle, call_name, INVOKE, http_response_code) \
 {std::string("/v1/" #api_name "/" #call_name), \
    api_category::node, \
@@ -28,7 +29,7 @@ using namespace eosio;
              INVOKE \
              cb(http_response_code, fc::variant(result)); \
           } catch (...) { \
-             http_plugin::handle_exception(#api_name, #call_name, body, cb); \
+             http_plugin::handle_exception(#api_name, #call_name, {}, cb); \
           } \
        }}
 

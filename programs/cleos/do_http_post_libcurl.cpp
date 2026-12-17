@@ -103,12 +103,9 @@ namespace eosio { namespace client { namespace http {
       curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, postjson.size());
       curl_easy_setopt(curl, CURLOPT_POSTFIELDS, postjson.c_str());
 
-      if (trace) {
-         curl_easy_setopt(curl, CURLOPT_DEBUGFUNCTION, my_trace);
-      }
-
-      if (verbose || trace)
-         curl_easy_setopt(curl, CURLOPT_VERBOSE, 1L);
+      // Reset tracing on the reused handle before sending a sensitive wallet request.
+      curl_easy_setopt(curl, CURLOPT_DEBUGFUNCTION, trace ? my_trace : nullptr);
+      curl_easy_setopt(curl, CURLOPT_VERBOSE, (verbose || trace) ? 1L : 0L);
 
       struct curl_slist* list = NULL;
 
