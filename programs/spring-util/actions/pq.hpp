@@ -4,6 +4,7 @@ enum class pq_family { mldsa, falcon };
 
 struct pq_options {
    unsigned    size = 0;
+   bool        b64 = false;
    std::string key_file;
    std::string chain_id;
    std::string account;

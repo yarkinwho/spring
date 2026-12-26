@@ -4,7 +4,9 @@
 #include <eosio/chain/finalizer_keys.hpp>
 #include <eosio/chain/name.hpp>
 
+#include <fc/crypto/base64.hpp>
 #include <fc/crypto/hex.hpp>
+#include <fc/crypto/ripemd160.hpp>
 #include <fc/scoped_exit.hpp>
 #include <openssl/mem.h>
 
@@ -12,9 +14,43 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <span>
 #include <unistd.h>
 
 using namespace eosio::chain;
+
+namespace {
+   std::string pq_type(finalizer_algorithm algorithm) {
+      switch (algorithm) {
+         case finalizer_algorithm::mldsa87:    return fc::crypto::mldsa87::type_prefix;
+         case finalizer_algorithm::falcon1024: return fc::crypto::falcon1024::type_prefix;
+         case finalizer_algorithm::mldsa65:    return fc::crypto::mldsa65::type_prefix;
+         case finalizer_algorithm::falcon512:  return fc::crypto::falcon512::type_prefix;
+         case finalizer_algorithm::bls:        break;
+      }
+      FC_ASSERT(false, "Expected a PQ finalizer key");
+   }
+
+   std::string encode_b64(std::span<const uint8_t> raw, const std::string& type) {
+      std::string data(reinterpret_cast<const char*>(raw.data()), raw.size());
+      const auto checksum = fc::ripemd160::hash(data + type);
+      data.append(checksum.data(), sizeof(uint32_t));
+      return fc::base64url_encode(data);
+   }
+
+   void print_result(const finalizer_public_key& key, bool b64, std::span<const uint8_t> proof = {}) {
+      if (b64) {
+         const auto type = pq_type(key.algorithm());
+         if (!proof.empty())
+            std::cout << "Proof of Possession: POP_" << type << "_B64_" << encode_b64(proof, type + "_POP") << "\n";
+         std::cout << "Public key: PUB_" << type << "_B64_" << encode_b64(key.raw_data(), type) << "\n";
+      } else {
+         if (!proof.empty())
+            std::cout << "Proof of Possession: " << fc::to_hex(reinterpret_cast<const char*>(proof.data()), proof.size()) << "\n";
+         std::cout << "Public key: " << key.to_string() << "\n";
+      }
+   }
+}
 
 void pq_actions::setup(CLI::App& app) {
    auto err_guard = [this](int (pq_actions::*fun)()) {
@@ -38,6 +74,7 @@ void pq_actions::setup(CLI::App& app) {
 
    auto* key = create->add_subcommand("key", "Create a finalizer key pair and print the public key");
    key->add_option("-f,--file", opt->key_file, "New file for the private key")->required();
+   key->add_flag("--b64", opt->b64, "Print the public key in checksummed base64url format");
    opt->size = falcon ? 1024 : 87;
    auto* size = key->add_option("--size", opt->size, "Parameter set")->capture_default_str();
    if (falcon)
@@ -50,6 +87,7 @@ void pq_actions::setup(CLI::App& app) {
    pop->add_option("-f,--file", opt->key_file, "Read the private key from this file instead of standard input");
    pop->add_option("--chain-id", opt->chain_id, "Chain ID in hexadecimal")->required();
    pop->add_option("--account", opt->account, "Account registering the finalizer key")->required();
+   pop->add_flag("--b64", opt->b64, "Print the public key and proof in checksummed base64url format");
    pop->callback([err_guard]() { err_guard(&pq_actions::create_pop); });
 }
 
@@ -77,7 +115,7 @@ int pq_actions::create_key() {
       return -1;
    }
 
-   std::cout << "Public key: " << public_key.to_string() << "\n";
+   print_result(public_key, opt->b64);
    return 0;
 }
 
@@ -123,7 +161,6 @@ int pq_actions::create_pop() {
    encoder.write(reinterpret_cast<const char*>(raw.data()), raw.size());
    const auto proof = key.sign_proof(encoder.result().to_uint8_span());
 
-   std::cout << "Proof of Possession: " << fc::to_hex(reinterpret_cast<const char*>(proof.data()), proof.size()) << "\n";
-   std::cout << "Public key: " << public_key.to_string() << "\n";
+   print_result(public_key, opt->b64, proof);
    return 0;
 }
