@@ -35,6 +35,18 @@ static auto get_account_full = [](chain_apis::read_only& plugin,
 
 BOOST_AUTO_TEST_SUITE(chain_plugin_tests)
 
+BOOST_AUTO_TEST_CASE( get_info_transaction_signature_types ) {
+   using results = chain_apis::get_info_db::get_info_results;
+   const auto legacy = fc::json::from_string(R"({"head_block_num": 42})").as<results>();
+   BOOST_CHECK_EQUAL(legacy.head_block_num, 42u);
+   BOOST_CHECK(legacy.disabled_transaction_signature_types.empty());
+
+   auto info = legacy;
+   info.disabled_transaction_signature_types = {"K1", "FALCON512"};
+   const auto decoded = fc::variant(info).as<results>();
+   BOOST_CHECK(decoded.disabled_transaction_signature_types == info.disabled_transaction_signature_types);
+}
+
 BOOST_FIXTURE_TEST_CASE( get_block_with_invalid_abi, validating_tester ) try {
    produce_block();
 

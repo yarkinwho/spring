@@ -50,6 +50,7 @@ namespace eosio::chain_apis {
          std::optional<uint64_t>              total_net_weight;
          std::optional<uint32_t>              earliest_available_block_num;
          std::optional<fc::time_point>        last_irreversible_block_time;
+         std::vector<std::string>             disabled_transaction_signature_types;
 
          // Returns true if the struct contains full data for using.
          bool contains_full_data() const {
@@ -76,4 +77,5 @@ FC_REFLECT(eosio::chain_apis::get_info_db::get_info_results,
            (head_block_id)(head_block_time)(head_block_producer)
            (virtual_block_cpu_limit)(virtual_block_net_limit)(block_cpu_limit)(block_net_limit)
            (server_version_string)(fork_db_head_block_num)(fork_db_head_block_id)(server_full_version_string)
-           (total_cpu_weight)(total_net_weight)(earliest_available_block_num)(last_irreversible_block_time))
+           (total_cpu_weight)(total_net_weight)(earliest_available_block_num)(last_irreversible_block_time)
+           (disabled_transaction_signature_types))

@@ -20,6 +20,7 @@
 
 #include <eosio/chain/protocol_feature_manager.hpp>
 #include <eosio/chain/authorization_manager.hpp>
+#include <eosio/chain/transaction_signing.hpp>
 #include <eosio/chain/resource_limits.hpp>
 #include <eosio/chain/subjective_billing.hpp>
 #include <eosio/chain/chain_snapshot.hpp>
@@ -3004,27 +3005,6 @@ struct controller_impl {
       return r;
    }
 
-   bool is_transaction_signature_type_disabled( size_t type )const {
-      switch( type ) {
-         case fc::get_index<signature_type::storage_type, fc::ecc::signature_shim>():
-            return is_builtin_activated( builtin_protocol_feature_t::disable_k1_transaction_signatures );
-         case fc::get_index<signature_type::storage_type, fc::crypto::r1::signature_shim>():
-            return is_builtin_activated( builtin_protocol_feature_t::disable_r1_transaction_signatures );
-         case fc::get_index<signature_type::storage_type, fc::crypto::webauthn::signature>():
-            return is_builtin_activated( builtin_protocol_feature_t::disable_wa_transaction_signatures );
-         case fc::crypto::mldsa87::type_index:
-            return is_builtin_activated( builtin_protocol_feature_t::disable_mldsa87_transaction_signatures );
-         case fc::crypto::falcon1024::type_index:
-            return is_builtin_activated( builtin_protocol_feature_t::disable_falcon1024_transaction_signatures );
-         case fc::crypto::mldsa65::type_index:
-            return is_builtin_activated( builtin_protocol_feature_t::disable_mldsa65_transaction_signatures );
-         case fc::crypto::falcon512::type_index:
-            return is_builtin_activated( builtin_protocol_feature_t::disable_falcon512_transaction_signatures );
-         default:
-            return false;
-      }
-   }
-
    /**
     *  This is the entry point for new transactions to the block state. It will check authorization and
     *  determine whether to execute it now or to delay it. Lastly it inserts a transaction receipt into
@@ -3082,7 +3062,7 @@ struct controller_impl {
          try {
             for( const auto& sig : trn.signatures ) {
                // Recheck at execution even when signature recovery or authorization is skipped.
-               EOS_ASSERT( !is_transaction_signature_type_disabled( sig.which() ), disabled_signature_type,
+               EOS_ASSERT( !is_transaction_signature_type_disabled( self, sig.which() ), disabled_signature_type,
                            "Transaction signatures of type ${type} are disabled",
                            ("type", fc::crypto::config::signature_prefix[sig.which()]) );
                EOS_ASSERT( !fc::crypto::is_pq_key(sig.which()) || authorization.is_key_type_activated(sig.which()),
@@ -5972,6 +5952,27 @@ bool controller::is_protocol_feature_activated( const digest_type& feature_diges
 
 bool controller::is_builtin_activated( builtin_protocol_feature_t f )const {
    return my->is_builtin_activated( f );
+}
+
+bool is_transaction_signature_type_disabled( const controller& control, size_t type ) {
+   switch( type ) {
+      case fc::get_index<signature_type::storage_type, fc::ecc::signature_shim>():
+         return control.is_builtin_activated( builtin_protocol_feature_t::disable_k1_transaction_signatures );
+      case fc::get_index<signature_type::storage_type, fc::crypto::r1::signature_shim>():
+         return control.is_builtin_activated( builtin_protocol_feature_t::disable_r1_transaction_signatures );
+      case fc::get_index<signature_type::storage_type, fc::crypto::webauthn::signature>():
+         return control.is_builtin_activated( builtin_protocol_feature_t::disable_wa_transaction_signatures );
+      case fc::crypto::mldsa87::type_index:
+         return control.is_builtin_activated( builtin_protocol_feature_t::disable_mldsa87_transaction_signatures );
+      case fc::crypto::falcon1024::type_index:
+         return control.is_builtin_activated( builtin_protocol_feature_t::disable_falcon1024_transaction_signatures );
+      case fc::crypto::mldsa65::type_index:
+         return control.is_builtin_activated( builtin_protocol_feature_t::disable_mldsa65_transaction_signatures );
+      case fc::crypto::falcon512::type_index:
+         return control.is_builtin_activated( builtin_protocol_feature_t::disable_falcon512_transaction_signatures );
+      default:
+         return false;
+   }
 }
 
 bool controller::is_known_unexpired_transaction( const transaction_id_type& id) const {

@@ -96,7 +96,10 @@ BOOST_AUTO_TEST_CASE_TEMPLATE(signature_type_isolation, TESTER, validating_teste
       }
       chain.produce_block();
 
-      auto cached_trx = permission_transaction(chain, "cached"_n, signers[disabled].public_key(), signers[disabled]);
+      const auto& auth = chain.control->get_authorization_manager();
+      const auto key = signers[disabled].public_key();
+      auto cached_trx = permission_transaction(chain, "cached"_n, key, signers[disabled]);
+      BOOST_CHECK(auth.get_required_keys(cached_trx, {key}) == flat_set<public_key_type>{key});
       auto cached = transaction_metadata::recover_keys(std::make_shared<packed_transaction>(cached_trx), chain.get_chain_id(),
                                                        fc::microseconds::maximum(), transaction_metadata::trx_type::input);
       chain.preactivate_builtin_protocol_features({signers[disabled].feature});
@@ -116,7 +119,10 @@ BOOST_AUTO_TEST_CASE_TEMPLATE(signature_type_isolation, TESTER, validating_teste
       BOOST_CHECK_EQUAL(trace->except->code(), disabled_signature_type::code_value);
 
       const auto& allowed = signers[(disabled + 1) % signers.size()];
-      auto mixed = permission_transaction(chain, "mixed"_n, allowed.public_key(), allowed);
+      const auto allowed_key = allowed.public_key();
+      BOOST_CHECK_THROW(auth.get_required_keys(cached_trx, {key}), unsatisfied_authorization);
+      BOOST_CHECK(auth.get_required_keys(cached_trx, {key, allowed_key}) == flat_set<public_key_type>{allowed_key});
+      auto mixed = permission_transaction(chain, "mixed"_n, allowed_key, allowed);
       mixed.signatures.push_back(signers[disabled].sign(mixed.sig_digest(chain.get_chain_id(), {})));
       BOOST_CHECK_THROW(chain.push_transaction(mixed), disabled_signature_type);
 
@@ -127,10 +133,8 @@ BOOST_AUTO_TEST_CASE_TEMPLATE(signature_type_isolation, TESTER, validating_teste
       BOOST_CHECK_EQUAL(trace->except->code(), disabled_signature_type::code_value);
 
       // Retirement restricts transaction signatures, not the keys stored in permissions.
-      const auto key = signers[disabled].public_key();
       auto registration = permission_transaction(chain, "registered"_n, key, allowed);
       BOOST_REQUIRE(chain.push_transaction(registration));
-      const auto& auth = chain.control->get_authorization_manager();
       BOOST_CHECK(auth.get_permission({"alice"_n, "registered"_n}).auth.to_authority()
                   == authority(fc::crypto::is_pq_key(key.which()) ? key.to_key_id() : key));
       const auto block = chain.produce_block();
@@ -138,6 +142,91 @@ BOOST_AUTO_TEST_CASE_TEMPLATE(signature_type_isolation, TESTER, validating_teste
       BOOST_CHECK(chain.validating_node->is_builtin_activated(signers[disabled].feature));
       BOOST_CHECK_EQUAL(chain.validating_node->head().id(), chain.head().id());
    }
+} FC_LOG_AND_RETHROW()
+
+BOOST_AUTO_TEST_CASE(required_keys_prefer_pq) try {
+   tester chain;
+   const auto signers = make_signers();
+   prepare_account(chain, signers);
+   const auto& auth = chain.control->get_authorization_manager();
+   const auto k1 = signers[0].public_key();
+   const auto r1 = signers[1].public_key();
+   transaction trx;
+   trx.actions.emplace_back(vector<permission_level>{{"alice"_n, config::active_name}},
+                            config::system_account_name, "reqauth"_n, fc::raw::pack("alice"_n));
+
+   // The wallet supplies full keys even though the permission stores PQ key IDs.
+   for (size_t i = 3; i < signers.size(); ++i) {
+      const auto pq = signers[i].public_key();
+      BOOST_CHECK(auth.get_required_keys(trx, {k1, r1, pq}) == flat_set<public_key_type>{pq});
+      BOOST_CHECK_THROW(auth.get_required_keys(trx, {k1, pq, pq.to_key_id()}), authorization_exception);
+   }
+
+   const auto pq = signers[3].public_key();
+   chain.set_authority("alice"_n, config::active_name, authority(2, {{k1, 1}, {r1, 1}, {pq, 1}}));
+   chain.produce_block();
+   const auto mixed = auth.get_required_keys(trx, {k1, r1, pq});
+   BOOST_REQUIRE_EQUAL(mixed.size(), 2u);
+   BOOST_CHECK_EQUAL(mixed.count(pq), 1u);
+   BOOST_CHECK_NO_THROW(auth.check_authorization(trx.actions, mixed));
+
+   // A lower-weight classical key can complete the threshold without displacing PQ.
+   chain.set_authority("alice"_n, config::active_name, authority(2, {{k1, 2}, {r1, 1}, {pq, 1}}));
+   chain.produce_block();
+   const flat_set<public_key_type> complementary = {r1, pq};
+   BOOST_CHECK(auth.get_required_keys(trx, {k1, r1, pq}) == complementary);
+   BOOST_CHECK_NO_THROW(auth.check_authorization(trx.actions, complementary));
+
+   chain.set_authority("alice"_n, config::active_name, authority(2, {{k1, 1}, {r1, 1}, {pq, 1}}));
+   chain.produce_block();
+   chain.preactivate_builtin_protocol_features({signers[3].feature});
+   chain.produce_block();
+   const flat_set<public_key_type> classical = {k1, r1};
+   BOOST_CHECK(auth.get_required_keys(trx, {k1, r1, pq}) == classical);
+   BOOST_CHECK_THROW(auth.get_required_keys(trx, {k1, pq}), unsatisfied_authorization);
+} FC_LOG_AND_RETHROW()
+
+BOOST_AUTO_TEST_CASE(required_keys_across_permissions) try {
+   tester chain;
+   chain.create_accounts({"alice"_n, "bob"_n, "carol"_n});
+   const auto& auth = chain.control->get_authorization_manager();
+   const auto k1 = chain.get_public_key("alice"_n, "active");
+   const auto pq = private_key_type::generate_mldsa87().get_public_key();
+   const auto r1 = private_key_type::generate_r1().get_public_key();
+   chain.set_authority("bob"_n, config::active_name, authority(pq));
+   const permission_level bob_active{"bob"_n, config::active_name};
+   chain.set_authority("alice"_n, config::active_name, authority(1, {{k1, 1}}, {{bob_active, 1}}));
+   chain.set_authority("carol"_n, config::active_name, authority(r1));
+   chain.produce_block();
+
+   const flat_set<public_key_type> available = {k1, r1, pq};
+   transaction trx;
+   trx.actions.emplace_back(vector<permission_level>{{"alice"_n, config::active_name}},
+                            config::system_account_name, "reqauth"_n, fc::raw::pack("alice"_n));
+   BOOST_CHECK(auth.get_required_keys(trx, available) == flat_set<public_key_type>{pq});
+
+   chain.set_authority("alice"_n, config::active_name, authority(2, {{k1, 1}, {r1, 1}}, {{bob_active, 1}}));
+   chain.produce_block();
+   const auto delegated = auth.get_required_keys(trx, available);
+   BOOST_REQUIRE_EQUAL(delegated.size(), 2u);
+   BOOST_CHECK_EQUAL(delegated.count(pq), 1u);
+   BOOST_CHECK_NO_THROW(auth.check_authorization(trx.actions, delegated));
+
+   chain.set_authority("alice"_n, config::active_name, authority(1, {{k1, 1}}, {{bob_active, 1}}));
+   chain.produce_block();
+   // Carol's R1 requirement should not prevent Alice from using Bob's PQ key.
+   trx.actions.emplace_back(vector<permission_level>{{"carol"_n, config::active_name}},
+                            config::system_account_name, "reqauth"_n, fc::raw::pack("carol"_n));
+   const flat_set<public_key_type> mixed = {r1, pq};
+   BOOST_CHECK(auth.get_required_keys(trx, available) == mixed);
+   BOOST_CHECK_NO_THROW(auth.check_authorization(trx.actions, mixed));
+
+   // When both permissions use the same K1 key, a PQ signature would be irrelevant.
+   chain.set_authority("carol"_n, config::active_name, authority(k1));
+   chain.produce_block();
+   const auto shared = auth.get_required_keys(trx, available);
+   BOOST_CHECK(shared == flat_set<public_key_type>{k1});
+   BOOST_CHECK_NO_THROW(auth.check_authorization(trx.actions, shared));
 } FC_LOG_AND_RETHROW()
 
 BOOST_AUTO_TEST_CASE(cumulative_retirement) try {
@@ -175,9 +264,12 @@ BOOST_AUTO_TEST_CASE(activation_rollback) try {
    prepare_account(chain, signers);
    const auto feature = builtin_protocol_feature_t::disable_k1_transaction_signatures;
    auto trx = permission_transaction(chain, "boundary"_n, signers[0].public_key(), signers[0]);
+   const auto& auth = chain.control->get_authorization_manager();
+   const flat_set<public_key_type> k1 = {signers[0].public_key()};
 
    chain.preactivate_builtin_protocol_features({feature});
    BOOST_CHECK(!chain.control->is_builtin_activated(feature));
+   BOOST_CHECK(auth.get_required_keys(trx, k1) == k1);
    BOOST_REQUIRE(chain.push_transaction(trx));
    chain.produce_block();
    BOOST_REQUIRE(chain.chain_has_transaction(trx.id()));
@@ -185,12 +277,15 @@ BOOST_AUTO_TEST_CASE(activation_rollback) try {
    BOOST_REQUIRE(chain.control->is_builtin_activated(feature));
 
    auto rejected = permission_transaction(chain, "rejected"_n, signers[0].public_key(), signers[0]);
+   BOOST_CHECK_THROW(auth.get_required_keys(rejected, k1), unsatisfied_authorization);
    BOOST_CHECK_THROW(chain.push_transaction(rejected), disabled_signature_type);
    chain.control->abort_block();
    BOOST_CHECK(!chain.control->is_builtin_activated(feature));
+   BOOST_CHECK(auth.get_required_keys(rejected, k1) == k1);
    chain.produce_block();
    BOOST_CHECK_EQUAL(chain.head().block_num(), activation_block_num);
    BOOST_REQUIRE(chain.control->is_builtin_activated(feature));
+   BOOST_CHECK_THROW(auth.get_required_keys(rejected, k1), unsatisfied_authorization);
    BOOST_CHECK_THROW(chain.push_transaction(rejected), disabled_signature_type);
 
    auto pq = permission_transaction(chain, "pqafter"_n, signers[3].public_key(), signers[3]);

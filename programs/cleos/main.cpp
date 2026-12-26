@@ -85,6 +85,7 @@ Options:
 #include <eosio/chain/name.hpp>
 #include <eosio/chain/config.hpp>
 #include <eosio/chain/trace.hpp>
+#include <eosio/chain/transaction_signing.hpp>
 #include <eosio/chain_plugin/chain_plugin.hpp>
 #include <eosio/chain/contract_types.hpp>
 
@@ -170,6 +171,7 @@ bool   tx_dont_broadcast = false;
 bool   tx_unpack_data = false;
 bool   tx_return_packed = false;
 bool   tx_skip_sign = false;
+bool   tx_allow_retired_signature = false;
 bool   tx_print_json = false;
 bool   tx_rtn_failure_trace = true;
 bool   tx_dry_run = false;
@@ -258,6 +260,8 @@ public:
    signing_keys_option() {}
    void add_option(CLI::App* cmd) {
       cmd->add_option("--sign-with", public_key_json, localized("The public key or json array of public keys to sign with"));
+      cmd->add_flag("--allow-retired-signature", tx_allow_retired_signature,
+                    localized("Allow retired signatures for export only. Requires --sign-with and --dont-broadcast."));
    }
 
    std::vector<public_key_type> get_keys() {
@@ -411,26 +415,47 @@ private_key_type read_private_key(string& text, std::ostream& prompt) {
    }
 }
 
-fc::variant determine_required_keys(const signed_transaction& trx) {
-   // TODO better error checking
-   //wdump((trx));
-   const auto& public_keys = call(wallet_url, wallet_public_keys);
+flat_set<public_key_type> determine_required_keys(const signed_transaction& trx, const vector<string>& disabled_types) {
+   auto public_keys = call(wallet_url, wallet_public_keys).as<vector<public_key_type>>();
+   std::erase_if(public_keys, [&](const auto& key) {
+      return is_transaction_signature_type_disabled(disabled_types, key.which());
+   });
+
    auto get_arg = fc::mutable_variant_object
            ("transaction", (transaction)trx)
            ("available_keys", public_keys);
    const auto& required_keys = call(get_required_keys, get_arg);
-   return required_keys["required_keys"];
+   return required_keys["required_keys"].as<flat_set<public_key_type>>();
 }
 
-void sign_transaction(signed_transaction& trx, fc::variant& required_keys, const chain_id_type& chain_id) {
-   fc::variants sign_args = {fc::variant(trx), required_keys, fc::variant(chain_id)};
+bool allow_retired_signature_for_export(bool explicit_key, bool broadcast) {
+   if (!tx_allow_retired_signature)
+      return false;
+
+   EOSC_ASSERT(!broadcast, "ERROR: --allow-retired-signature cannot be used when broadcasting");
+   EOSC_ASSERT(explicit_key, "ERROR: --allow-retired-signature requires an explicit signing key");
+   std::cerr << localized("Warning: --allow-retired-signature permits retired signatures for this export only. "
+                          "The chain will still reject retired signatures.") << std::endl;
+   return true;
+}
+
+void sign_transaction(signed_transaction& trx, const flat_set<public_key_type>& required_keys,
+                      const chain_id_type& chain_id, const vector<string>& disabled_types) {
+   check_transaction_signing_keys(trx, required_keys, disabled_types);
+   fc::variants sign_args = {fc::variant(trx), fc::variant(required_keys), fc::variant(chain_id)};
+   if (!disabled_types.empty())
+      sign_args.emplace_back(disabled_types);
    const auto& signed_trx = call(wallet_url, wallet_sign_trx, sign_args);
    trx = signed_trx.as<signed_transaction>();
 }
 
 fc::variant push_transaction( signed_transaction& trx, const std::vector<public_key_type>& signing_keys = std::vector<public_key_type>() )
 {
+   const bool allow_retired = allow_retired_signature_for_export(!signing_keys.empty() && !tx_skip_sign && !tx_read,
+                                                                 !tx_dont_broadcast);
    auto info = get_info();
+   if (allow_retired)
+      info.disabled_transaction_signature_types.clear();
 
    if (trx.signatures.size() == 0) { // #5445 can't change txn content if already signed
       trx.expiration = fc::time_point_sec{info.head_block_time + tx_expiration};
@@ -456,14 +481,10 @@ fc::variant push_transaction( signed_transaction& trx, const std::vector<public_
    }
 
    auto sign_trx = [&] () {
-      fc::variant required_keys;
-      if (signing_keys.size() > 0) {
-         required_keys = fc::variant(signing_keys);
-      }
-      else {
-         required_keys = determine_required_keys(trx);
-      }
-      sign_transaction(trx, required_keys, info.chain_id);
+      const auto& disabled_types = info.disabled_transaction_signature_types;
+      auto required_keys = signing_keys.empty() ? determine_required_keys(trx, disabled_types)
+                                                 : flat_set<public_key_type>(signing_keys.begin(), signing_keys.end());
+      sign_transaction(trx, required_keys, info.chain_id, disabled_types);
    };
    if (!tx_skip_sign && !tx_read) {
       // sign dry-run transactions only when explcitly requested
@@ -3885,10 +3906,15 @@ int main( int argc, char** argv ) {
    sign->add_option("--public-key", str_public_key, localized("Ask ${exec} to sign with the corresponding private key of the given public key", ("exec", key_store_executable_name)));
    sign->add_option("-c,--chain-id", str_chain_id, localized("The chain id that will be used to sign the transaction"));
    sign->add_flag("-p,--push-transaction", push_trx, localized("Push transaction after signing"));
+   sign->add_flag("--allow-retired-signature", tx_allow_retired_signature,
+                  localized("Allow retired signatures for export only. Specify --public-key or --private-key without --push-transaction."));
 
    sign->callback([&] {
 
       EOSC_ASSERT( str_private_key.empty() || str_public_key.empty(), "ERROR: Either -k/--private-key or --public-key or none of them can be set" );
+      // A bare sign command prompts for a key. Require an explicit option for this exception.
+      const bool explicit_key = sign->count("--private-key") ? !sign->count("--public-key") : !str_public_key.empty();
+      const bool allow_retired = allow_retired_signature_for_export(explicit_key, push_trx);
       fc::variant trx_var = json_from_file_or_string(trx_json_to_sign);
 
       // If transaction was packed, unpack it before signing
@@ -3915,12 +3941,17 @@ int main( int argc, char** argv ) {
 
       std::optional<chain_id_type> chain_id;
 
-      if( str_chain_id.size() == 0 ) {
-         ilog( "grabbing chain_id from ${n}", ("n", node_executable_name) );
-         auto info = get_info();
-         chain_id = info.chain_id;
-      } else {
+      vector<string> disabled_types;
+      if( !str_chain_id.empty() )
          chain_id = chain_id_type(str_chain_id);
+
+      // An explicit chain ID without a push keeps signing fully offline.
+      if( !chain_id || push_trx ) {
+         auto info = get_info();
+         EOSC_ASSERT( !chain_id || *chain_id == info.chain_id, "Chain ID does not match the connected node" );
+         chain_id = info.chain_id;
+         if( !allow_retired )
+            disabled_types = std::move(info.disabled_transaction_signature_types);
       }
 
       if( str_public_key.size() > 0 ) {
@@ -3928,10 +3959,11 @@ int main( int argc, char** argv ) {
          try {
             pub_key = public_key_type(str_public_key);
          } EOS_RETHROW_EXCEPTIONS(public_key_type_exception, "Invalid public key: ${public_key}", ("public_key", str_public_key))
-         fc::variant keys_var(flat_set<public_key_type>{ pub_key });
-         sign_transaction(trx, keys_var, *chain_id);
+         sign_transaction(trx, {pub_key}, *chain_id, disabled_types);
       } else {
          auto priv_key = read_private_key(str_private_key, std::cerr);
+         if( !disabled_types.empty() )
+            check_transaction_signing_keys(trx, {priv_key.get_public_key()}, disabled_types);
          trx.sign(priv_key, *chain_id);
       }
 

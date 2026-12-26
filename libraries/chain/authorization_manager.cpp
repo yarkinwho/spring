@@ -4,6 +4,7 @@
 #include <eosio/chain/permission_link_object.hpp>
 #include <eosio/chain/authority_checker.hpp>
 #include <eosio/chain/controller.hpp>
+#include <eosio/chain/transaction_signing.hpp>
 #include <eosio/chain/global_property_object.hpp>
 #include <eosio/chain/contract_types.hpp>
 #include <eosio/chain/generated_transaction_object.hpp>
@@ -674,19 +675,67 @@ namespace eosio { namespace chain {
                                                                        fc::microseconds provided_delay
                                                                      )const
    {
-      auto checker = make_auth_checker( [&](const permission_level& p) -> const shared_authority* {
-                                          if(const permission_object* po = find_permission(p))
-                                             return &po->auth;
-                                          else
-                                             return nullptr;
-                                        },
-                                        _control.get_global_properties().configuration.max_authority_depth,
-                                        candidate_keys,
-                                        {},
-                                        provided_delay,
-                                        _noop_checktime
-                                      );
+      flat_set<public_key_type> eligible_keys, pq_keys;
+      eligible_keys.reserve( candidate_keys.size() );
+      for( const auto& key : candidate_keys ) {
+         EOS_ASSERT( !key.is_key_id(), authorization_exception, "A key ID cannot authorize a transaction" );
+         if( !is_key_type_activated(key.which()) || is_transaction_signature_type_disabled(_control, key.which()) )
+            continue;
 
+         eligible_keys.insert( eligible_keys.end(), key );
+         if( fc::crypto::is_pq_key(key.which()) )
+            pq_keys.insert( pq_keys.end(), key );
+      }
+
+      auto lookup = [&](const permission_level& p) -> const shared_authority* {
+         if( const auto* po = find_permission(p) )
+            return &po->auth;
+         return nullptr;
+      };
+      const auto max_depth = _control.get_global_properties().configuration.max_authority_depth;
+
+      if( !pq_keys.empty() && pq_keys.size() != eligible_keys.size() ) {
+         // Try each permission with PQ alone, including delegated authorities.
+         auto pq = make_auth_checker( lookup, max_depth, pq_keys, {}, provided_delay, _noop_checktime );
+         decltype(pq)::permission_cache_type pq_permissions;
+         auto prefer_pq = [&](const auto& factor, uint32_t threshold) -> int16_t {
+            using factor_type = std::decay_t<decltype(factor)>;
+            if constexpr (std::is_same_v<factor_type, shared_key_weight>) {
+               const auto type = factor.key.pubkey.index();
+               if( fc::crypto::is_pq_key(type) || type >= fc::get_index<shared_public_key_data, shared_mldsa87_id>() )
+                  return 1;
+            } else if constexpr (std::is_same_v<factor_type, permission_level_weight>) {
+               // Use the PQ pass only as a hint. The mixed pass must record its own keys.
+               if( pq.permission_status_in_cache(pq_permissions, factor.permission) == decltype(pq)::permission_satisfied )
+                  return 1;
+            }
+            // A standalone classical key would make any partial PQ contribution irrelevant.
+            return factor.weight >= threshold ? -1 : 0;
+         };
+         auto mixed = make_auth_checker( lookup, max_depth, eligible_keys, {}, provided_delay, _noop_checktime, prefer_pq );
+
+         for( const auto& act : trx.actions ) {
+            for( const auto& auth : act.authorization ) {
+               pq_permissions.clear();
+               if( !pq.satisfied(auth, &pq_permissions) ) {
+                  EOS_ASSERT( mixed.satisfied(auth), unsatisfied_authorization,
+                              "transaction declares authority '${auth}', but does not have signatures for it.",
+                              ("auth", auth) );
+               }
+            }
+         }
+
+         auto selected = pq.used_keys();
+         const auto remaining = mixed.used_keys();
+         selected.insert( remaining.begin(), remaining.end() );
+         // Preserve the normal weight order when no available PQ key contributes.
+         auto is_pq = [](const auto& key) { return fc::crypto::is_pq_key(key.which()); };
+         if( std::any_of(selected.begin(), selected.end(), is_pq) )
+            eligible_keys = std::move(selected);
+      }
+
+      // Check in execution order to omit signatures made redundant by other permissions.
+      auto checker = make_auth_checker( lookup, max_depth, eligible_keys, {}, provided_delay, _noop_checktime );
       for (const auto& act : trx.actions ) {
          for (const auto& declared_auth : act.authorization) {
             EOS_ASSERT( checker.satisfied(declared_auth), unsatisfied_authorization,

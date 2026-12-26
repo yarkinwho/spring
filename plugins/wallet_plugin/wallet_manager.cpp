@@ -3,6 +3,7 @@
 #include <eosio/wallet_plugin/wallet.hpp>
 #include <eosio/wallet_plugin/se_wallet.hpp>
 #include <eosio/chain/exceptions.hpp>
+#include <eosio/chain/transaction_signing.hpp>
 #include <boost/algorithm/string.hpp>
 namespace eosio {
 namespace wallet {
@@ -224,8 +225,10 @@ string wallet_manager::create_key(const std::string& name, const std::string& ke
 }
 
 chain::signed_transaction
-wallet_manager::sign_transaction(const chain::signed_transaction& txn, const flat_set<public_key_type>& keys, const chain::chain_id_type& id) {
+wallet_manager::sign_transaction(const chain::signed_transaction& txn, const flat_set<public_key_type>& keys,
+                                 const chain::chain_id_type& id, const std::vector<std::string>& disabled_types) {
    check_timeout();
+   chain::check_transaction_signing_keys(txn, keys, disabled_types);
    chain::signed_transaction stxn(txn);
 
    for (const auto& pk : keys) {

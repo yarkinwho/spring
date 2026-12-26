@@ -15,7 +15,11 @@
 namespace eosio { namespace chain {
 
 namespace detail {
-   using meta_permission_key = std::tuple<uint32_t, int>;
+   struct no_preference {
+      constexpr int16_t operator()(const auto&, uint32_t) const { return 0; }
+   };
+
+   using meta_permission_key = std::tuple<int16_t, weight_type, int>;
    using meta_permission_value = std::function<uint32_t()>;
    using meta_permission_map = boost::container::flat_multimap<meta_permission_key, meta_permission_value, std::greater<>>;
 
@@ -28,13 +32,15 @@ namespace detail {
     * then determine whether that list of keys is sufficient to satisfy the authority. This class takes a list of keys and
     * provides the @ref satisfied method to determine whether that list of keys satisfies a provided authority.
     *
-    * @tparam F A callable which takes a single argument of type @ref AccountPermission and returns a pointer to
+    * @tparam PermissionToAuthorityFunc A callable which takes a single argument of type @ref AccountPermission and returns a pointer to
     * the corresponding authority if it exists, or a nullptr.
+    * @tparam Preference Optional ranking for key selection. Validation uses the default weight order.
     */
-   template<typename PermissionToAuthorityFunc>
+   template<typename PermissionToAuthorityFunc, typename Preference = detail::no_preference>
    class authority_checker {
       private:
          PermissionToAuthorityFunc            permission_to_authority;
+         [[no_unique_address]] Preference     preference;
          const std::function<void()>&         checktime;
          vector<public_key_type>              provided_keys; // Making this a flat_set<public_key_type> causes runtime problems with utilities::filter_data_by_marker for some reason. TODO: Figure out why.
          flat_set<permission_level>           provided_permissions;
@@ -49,9 +55,11 @@ namespace detail {
                             const flat_set<public_key_type>&     provided_keys,
                             const flat_set<permission_level>&    provided_permissions,
                             fc::microseconds                     provided_delay,
-                            const std::function<void()>&         checktime
+                            const std::function<void()>&         checktime,
+                            Preference                           preference = {}
                          )
          :permission_to_authority(permission_to_authority)
+         ,preference(preference)
          ,checktime( checktime )
          ,provided_keys(provided_keys.begin(), provided_keys.end())
          ,provided_permissions(provided_permissions)
@@ -171,9 +179,10 @@ namespace detail {
             detail::meta_permission_map permissions;
 
             weight_tally_visitor visitor(*this, cached_permissions, depth);
-            auto emplace_permission = [&permissions, &visitor](int priority, const auto& mp) {
+            auto emplace_permission = [&](int priority, const auto& mp) {
+               // Key selection can change the traversal order, never the weight being tallied.
                permissions.emplace(
-                     std::make_tuple(mp.weight, priority),
+                     std::make_tuple(preference(mp, authority.threshold), mp.weight, priority),
                      [&mp, &visitor]() {
                         return visitor(mp);
                      }
@@ -269,23 +278,22 @@ namespace detail {
 
    }; /// authority_checker
 
-   template<typename PermissionToAuthorityFunc>
+   template<typename PermissionToAuthorityFunc, typename Preference = detail::no_preference>
    auto make_auth_checker( PermissionToAuthorityFunc&&          pta,
                            uint16_t                             recursion_depth_limit,
                            const flat_set<public_key_type>&     provided_keys,
                            const flat_set<permission_level>&    provided_permissions = flat_set<permission_level>(),
                            fc::microseconds                     provided_delay = fc::microseconds(0),
-                           const std::function<void()>&         _checktime = std::function<void()>()
+                           const std::function<void()>&         _checktime = std::function<void()>(),
+                           Preference                           preference = {}
                          )
    {
       auto noop_checktime = []() {};
       const auto& checktime = ( static_cast<bool>(_checktime) ? _checktime : noop_checktime );
-      return authority_checker< PermissionToAuthorityFunc>( std::forward<PermissionToAuthorityFunc>(pta),
-                                                            recursion_depth_limit,
-                                                            provided_keys,
-                                                            provided_permissions,
-                                                            provided_delay,
-                                                            checktime );
+      return authority_checker<PermissionToAuthorityFunc, Preference>( std::forward<PermissionToAuthorityFunc>(pta),
+                                                                       recursion_depth_limit, provided_keys,
+                                                                       provided_permissions, provided_delay,
+                                                                       checktime, preference );
    }
 
 } } // namespace eosio::chain

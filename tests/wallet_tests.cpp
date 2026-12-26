@@ -269,6 +269,12 @@ static void check_pq_wallet(const string& key_type, const private_key_type& impo
       trx.get_signature_keys(chain_id, fc::time_point::maximum(), recovered_keys);
       BOOST_CHECK(recovered_keys == required_keys);
 
+      // A policy applies to this request only, including any signatures already present.
+      BOOST_CHECK_THROW(wm.sign_transaction({}, required_keys, chain_id, {key_type}), chain::disabled_signature_type);
+      BOOST_CHECK_THROW(wm.sign_transaction(trx, {}, chain_id, {key_type}), chain::disabled_signature_type);
+      BOOST_CHECK_EQUAL(wm.sign_transaction({}, required_keys, chain_id, {"K1"}).signatures.size(), 2u);
+      BOOST_CHECK_EQUAL(wm.sign_transaction({}, required_keys, chain_id).signatures.size(), 2u);
+
       wm.remove_key("restored", password, imported_pub.to_string({}));
       BOOST_CHECK_THROW(wm.sign_digest(digest, imported_pub), chain::wallet_missing_pub_key_exception);
       BOOST_CHECK(public_key_type(wm.sign_digest(digest, generated_pub), digest) == generated_pub);

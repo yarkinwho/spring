@@ -1,5 +1,6 @@
 #include <eosio/chain_plugin/get_info_db.hpp>
 #include <eosio/chain/resource_limits.hpp>
+#include <eosio/chain/transaction_signing.hpp>
 #include <eosio/chain/application.hpp>
 
 //libstdc++ flags atomic_*<shared_ptr> as deprecated in c++20. while libstdc++ 12 adds atomic<shared_ptr>, it is
@@ -101,6 +102,11 @@ namespace eosio::chain_apis {
             info->head_block_num      = block_header::num_from_id(info->head_block_id);
             info->head_block_time     = head.block_time();
             info->head_block_producer = head.producer();
+         }
+
+         for (size_t i = 0; i < std::size(fc::crypto::config::signature_prefix); ++i) {
+            if (is_transaction_signature_type_disabled(controller, i))
+               info->disabled_transaction_signature_types.emplace_back(fc::crypto::config::signature_prefix[i]);
          }
 
          // fork_db part

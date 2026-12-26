@@ -44,10 +44,11 @@ public:
    /// @param txn the transaction to sign.
    /// @param keys the public keys of the corresponding private keys to sign the transaction with
    /// @param id the chain_id to sign transaction with.
+   /// @param disabled_types transaction signature types disabled on this chain, supplied by the caller.
    /// @return txn signed
    /// @throws fc::exception if corresponding private keys not found in unlocked wallets
    chain::signed_transaction sign_transaction(const chain::signed_transaction& txn, const flat_set<public_key_type>& keys,
-                                             const chain::chain_id_type& id);
+                                             const chain::chain_id_type& id, const std::vector<std::string>& disabled_types = {});
 
 
    /// Sign digest with the private keys specified via their public keys.

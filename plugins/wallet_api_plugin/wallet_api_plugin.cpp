@@ -44,13 +44,17 @@ using namespace eosio;
      } \
      auto result = api_handle.call_name(params.at(0).as<in_param0>(), params.at(1).as<in_param1>());
 
-// chain_id_type does not have default constructor, keep it unchanged
-#define INVOKE_R_R_R_R(api_handle, call_name, in_param0, in_param1, in_param2) \
-     const auto& params = parse_params<fc::variants, http_params_types::params_required>(body);\
-     if (params.size() != 3) { \
-        EOS_THROW(chain::invalid_http_request, "Missing valid input from POST body"); \
+#define INVOKE_SIGN_TRANSACTION(api_handle) \
+     const auto& params = parse_params<fc::variants, http_params_types::params_required>(body); \
+     if (params.size() != 3 && params.size() != 4) { \
+        EOS_THROW(chain::invalid_http_request, "Expected transaction, keys, chain ID and optional disabled signature types"); \
      } \
-     auto result = api_handle.call_name(params.at(0).as<in_param0>(), params.at(1).as<in_param1>(), params.at(2).as<in_param2>());
+     std::vector<std::string> disabled_types; \
+     if (params.size() == 4) \
+        disabled_types = params.at(3).as<std::vector<std::string>>(); \
+     auto result = api_handle.sign_transaction(params.at(0).as<chain::signed_transaction>(), \
+                                               params.at(1).as<chain::flat_set<public_key_type>>(), \
+                                               params.at(2).as<chain::chain_id_type>(), disabled_types);
 
 #define INVOKE_R_V(api_handle, call_name) \
      body = parse_params<std::string, http_params_types::no_params>(body); \
@@ -90,9 +94,8 @@ void wallet_api_plugin::plugin_startup() {
    app().get_plugin<http_plugin>().add_api({
        CALL_WITH_400(wallet, wallet_mgr, set_timeout,
             INVOKE_V_R(wallet_mgr, set_timeout, int64_t), 200),
-       //  chain::chain_id_type has an inaccessible default constructor
        CALL_WITH_400(wallet, wallet_mgr, sign_transaction,
-            INVOKE_R_R_R_R(wallet_mgr, sign_transaction, chain::signed_transaction, chain::flat_set<public_key_type>, chain::chain_id_type), 201),
+            INVOKE_SIGN_TRANSACTION(wallet_mgr), 201),
        CALL_WITH_400(wallet, wallet_mgr, sign_digest,
             INVOKE_R_R_R(wallet_mgr, sign_digest, chain::digest_type, public_key_type), 201),
        CALL_WITH_400(wallet, wallet_mgr, create,
@@ -140,7 +143,7 @@ void wallet_api_plugin::plugin_initialize(const variables_map& options) {
 
 
 #undef INVOKE_R_R
-#undef INVOKE_R_R_R_R
+#undef INVOKE_SIGN_TRANSACTION
 #undef INVOKE_R_V
 #undef INVOKE_V_R
 #undef INVOKE_V_R_R
