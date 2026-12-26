@@ -141,12 +141,16 @@ class PluginHttpTest(unittest.TestCase):
         # activate the builtin protocol features and get some useful data
         self.activateAllBuiltinProtocolFeatures()
         allProtocolFeatures = self.nodeos.getSupportedProtocolFeatures()
-        allFeatureDigests = [d['feature_digest'] for d in allProtocolFeatures["payload"]]
+        allFeatureDigests = []
         allFeatureCodenames = []
-        for s in allProtocolFeatures["payload"]:
-           if 'specification' in s and len(s['specification']) > 0 and 'name' in s['specification'][0] and s['specification'][0]['name'] == 'builtin_feature_codename':
-              allFeatureCodenames.append(s['specification'][0]['value'])
-        self.assertEqual(len(allFeatureDigests), len(allFeatureCodenames))
+        for feature in allProtocolFeatures["payload"]:
+            codename = next((spec['value'] for spec in feature['specification']
+                             if spec['name'] == 'builtin_feature_codename'), None)
+            self.assertIsNotNone(codename)
+            if self.nodeos.isTransactionSignatureRetirement(codename):
+                continue
+            allFeatureCodenames.append(codename)
+            allFeatureDigests.append(feature['feature_digest'])
 
         # Actual expected activated features total
         ACT_FEATURE_CURRENT_EXPECTED_TOTAL = len(allFeatureCodenames)

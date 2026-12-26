@@ -367,7 +367,11 @@ class Transactions(NodeosQueries):
         # Wait for the next block to be produced so the scheduled protocol feature is activated
         assert self.waitForHeadToAdvance(blocksToAdvance=2), "ERROR: TIMEOUT WAITING FOR PREACTIVATE"
 
-    # Return an array of feature digests to be preactivated in a correct order respecting dependencies
+    @staticmethod
+    def isTransactionSignatureRetirement(codename):
+        return codename.startswith("DISABLE_") and codename.endswith("_TRANSACTION_SIGNATURES")
+
+    # Return the default feature digests in dependency order.
     # Require producer_api_plugin
     def getAllBuiltinFeatureDigestsToPreactivate(self):
         protocolFeatures = {}
@@ -376,8 +380,8 @@ class Transactions(NodeosQueries):
             for spec in protocolFeature["specification"]:
                 if (spec["name"] == "builtin_feature_codename"):
                     codename = spec["value"]
-                    # Filter out "PREACTIVATE_FEATURE"
-                    if codename != "PREACTIVATE_FEATURE":
+                    # Retirement is opt-in. Activating every scheme would lock out all signed transactions.
+                    if codename != "PREACTIVATE_FEATURE" and not self.isTransactionSignatureRetirement(codename):
                         protocolFeatures[protocolFeature["feature_digest"]] = protocolFeature["dependencies"]
                     break
         return dep(protocolFeatures)

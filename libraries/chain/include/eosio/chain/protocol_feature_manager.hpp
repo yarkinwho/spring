@@ -53,6 +53,9 @@ enum class builtin_protocol_feature_t : uint32_t {
    disable_r1_transaction_signatures = 500005,
    disable_wa_transaction_signatures = 500006,
    disable_mldsa87_transaction_signatures = 500007,
+   disable_falcon1024_transaction_signatures = 500014,
+   disable_mldsa65_transaction_signatures = 500015,
+   disable_falcon512_transaction_signatures = 500016,
 };
 
 struct protocol_feature_subjective_restrictions {

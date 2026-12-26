@@ -630,6 +630,57 @@ deferred transactions. Does not provide a reactivation operation.
 */
             {builtin_protocol_feature_t::mldsa87_auth}
          } )
+         (  builtin_protocol_feature_t::disable_falcon1024_transaction_signatures, builtin_protocol_feature_spec{
+            "DISABLE_FALCON1024_TRANSACTION_SIGNATURES",
+            fc::variant("f82e336d0fd406374ad9d599b88415e6da27211f5507b96a3d38e26f66b14e9f").as<digest_type>(),
+            // SHA256 hash of the raw message below within the comment delimiters (exclude newline after /*) (do not modify message below).
+/*
+Builtin protocol feature: DISABLE_FALCON1024_TRANSACTION_SIGNATURES
+Depends on: FALCON1024_AUTH
+
+Rejects transactions containing a FALCON1024 signature from the activation block onward,
+including unused or additional signatures. The check also applies when signature
+recovery or authorization checks are skipped. Earlier blocks retain their rules.
+Does not restrict permission registration, producer authorities, finalizer policies,
+block signatures, cryptographic intrinsics, or execution of previously accepted
+deferred transactions. Does not provide a reactivation operation.
+*/
+            {builtin_protocol_feature_t::falcon1024_auth}
+         } )
+         (  builtin_protocol_feature_t::disable_mldsa65_transaction_signatures, builtin_protocol_feature_spec{
+            "DISABLE_MLDSA65_TRANSACTION_SIGNATURES",
+            fc::variant("8d96d0f6ded8c881cc6abb711248891e2dc9bf7c1a27153c2a8d93cbff6db4d5").as<digest_type>(),
+            // SHA256 hash of the raw message below within the comment delimiters (exclude newline after /*) (do not modify message below).
+/*
+Builtin protocol feature: DISABLE_MLDSA65_TRANSACTION_SIGNATURES
+Depends on: MLDSA65_AUTH
+
+Rejects transactions containing an MLDSA65 signature from the activation block onward,
+including unused or additional signatures. The check also applies when signature
+recovery or authorization checks are skipped. Earlier blocks retain their rules.
+Does not restrict permission registration, producer authorities, finalizer policies,
+block signatures, cryptographic intrinsics, or execution of previously accepted
+deferred transactions. Does not provide a reactivation operation.
+*/
+            {builtin_protocol_feature_t::mldsa65_auth}
+         } )
+         (  builtin_protocol_feature_t::disable_falcon512_transaction_signatures, builtin_protocol_feature_spec{
+            "DISABLE_FALCON512_TRANSACTION_SIGNATURES",
+            fc::variant("92645c6d3c97c0f0c32f8b0069854577c113e32aa06e4d51197e35bebe82b1db").as<digest_type>(),
+            // SHA256 hash of the raw message below within the comment delimiters (exclude newline after /*) (do not modify message below).
+/*
+Builtin protocol feature: DISABLE_FALCON512_TRANSACTION_SIGNATURES
+Depends on: FALCON512_AUTH
+
+Rejects transactions containing a FALCON512 signature from the activation block onward,
+including unused or additional signatures. The check also applies when signature
+recovery or authorization checks are skipped. Earlier blocks retain their rules.
+Does not restrict permission registration, producer authorities, finalizer policies,
+block signatures, cryptographic intrinsics, or execution of previously accepted
+deferred transactions. Does not provide a reactivation operation.
+*/
+            {builtin_protocol_feature_t::falcon512_auth}
+         } )
    ;
 
 

@@ -25,17 +25,22 @@ namespace {
       }
    };
 
-   std::array<transaction_signer, 4> make_signers() {
+   using transaction_signers = std::array<transaction_signer, 7>;
+
+   transaction_signers make_signers() {
       return {{
          {builtin_protocol_feature_t::disable_k1_transaction_signatures, tester::get_private_key("alice"_n, "active")},
          {builtin_protocol_feature_t::disable_r1_transaction_signatures, private_key_type::generate_r1()},
          {builtin_protocol_feature_t::disable_wa_transaction_signatures,
           tester::get_private_key<mock::webauthn_private_key>("alice"_n, "active")},
-         {builtin_protocol_feature_t::disable_mldsa87_transaction_signatures, private_key_type::generate_mldsa87()}
+         {builtin_protocol_feature_t::disable_mldsa87_transaction_signatures, private_key_type::generate_mldsa87()},
+         {builtin_protocol_feature_t::disable_falcon1024_transaction_signatures, private_key_type::generate_falcon1024()},
+         {builtin_protocol_feature_t::disable_mldsa65_transaction_signatures, private_key_type::generate_mldsa65()},
+         {builtin_protocol_feature_t::disable_falcon512_transaction_signatures, private_key_type::generate_falcon512()}
       }};
    }
 
-   void prepare_account(base_tester& chain, const std::array<transaction_signer, 4>& signers) {
+   void prepare_account(base_tester& chain, const transaction_signers& signers) {
       chain.create_account("alice"_n);
       authority auth;
       auth.threshold = 1;
@@ -75,8 +80,12 @@ BOOST_AUTO_TEST_SUITE(transaction_signature_retirement_tests)
 
 BOOST_AUTO_TEST_CASE_TEMPLATE(signature_type_isolation, TESTER, validating_testers) try {
    const auto signers = make_signers();
-   const std::array<permission_name, 4> before_names = {"beforek"_n, "beforer"_n, "beforew"_n, "beforepq"_n};
-   const std::array<permission_name, 4> after_names = {"afterk"_n, "afterr"_n, "afterw"_n, "afterpq"_n};
+   const std::array<permission_name, 7> before_names = {
+      "beforek"_n, "beforer"_n, "beforew"_n, "beforeml"_n, "beforefal"_n, "beforemls"_n, "beforefals"_n
+   };
+   const std::array<permission_name, 7> after_names = {
+      "afterk"_n, "afterr"_n, "afterw"_n, "afterml"_n, "afterfal"_n, "aftermls"_n, "afterfals"_n
+   };
 
    for (size_t disabled = 0; disabled < signers.size(); ++disabled) {
       TESTER chain;
@@ -118,16 +127,46 @@ BOOST_AUTO_TEST_CASE_TEMPLATE(signature_type_isolation, TESTER, validating_teste
       BOOST_CHECK_EQUAL(trace->except->code(), disabled_signature_type::code_value);
 
       // Retirement restricts transaction signatures, not the keys stored in permissions.
-      auto registration = permission_transaction(chain, "registered"_n, signers[disabled].public_key(), allowed);
+      const auto key = signers[disabled].public_key();
+      auto registration = permission_transaction(chain, "registered"_n, key, allowed);
       BOOST_REQUIRE(chain.push_transaction(registration));
       const auto& auth = chain.control->get_authorization_manager();
       BOOST_CHECK(auth.get_permission({"alice"_n, "registered"_n}).auth.to_authority()
-                  == authority(signers[disabled].public_key()));
+                  == authority(fc::crypto::is_pq_key(key.which()) ? key.to_key_id() : key));
       const auto block = chain.produce_block();
       BOOST_CHECK_EQUAL(block->producer_signature.which(), 0u);
       BOOST_CHECK(chain.validating_node->is_builtin_activated(signers[disabled].feature));
       BOOST_CHECK_EQUAL(chain.validating_node->head().id(), chain.head().id());
    }
+} FC_LOG_AND_RETHROW()
+
+BOOST_AUTO_TEST_CASE(cumulative_retirement) try {
+   tester chain;
+   const auto signers = make_signers();
+   prepare_account(chain, signers);
+
+   // Keep the K1 governance key available until the last preactivation.
+   chain.preactivate_builtin_protocol_features({signers[1].feature, signers[2].feature, signers[3].feature});
+   chain.produce_block();
+   auto before = permission_transaction(chain, "intermediate"_n, signers[4].public_key(), signers[4]);
+   BOOST_REQUIRE(chain.push_transaction(before));
+   chain.preactivate_builtin_protocol_features({signers[0].feature, signers[4].feature, signers[5].feature});
+   chain.produce_block();
+
+   // The same transaction must succeed only with the remaining Falcon-512 key.
+   const auto& remaining = signers.back();
+   auto trx = permission_transaction(chain, "remaining"_n, remaining.public_key(), remaining);
+   const auto digest = trx.sig_digest(chain.get_chain_id(), {});
+   for (size_t i = 0; i + 1 < signers.size(); ++i) {
+      BOOST_REQUIRE(chain.control->is_builtin_activated(signers[i].feature));
+      trx.signatures = {signers[i].sign(digest)};
+      BOOST_CHECK_THROW(chain.push_transaction(trx), disabled_signature_type);
+   }
+   BOOST_CHECK(!chain.control->is_builtin_activated(remaining.feature));
+   trx.signatures = {remaining.sign(digest)};
+   BOOST_REQUIRE(chain.push_transaction(trx));
+   chain.produce_block();
+   BOOST_CHECK(chain.chain_has_transaction(trx.id()));
 } FC_LOG_AND_RETHROW()
 
 BOOST_AUTO_TEST_CASE(activation_rollback) try {
@@ -162,7 +201,7 @@ BOOST_AUTO_TEST_CASE(activation_rollback) try {
 
 BOOST_AUTO_TEST_CASE(snapshot_restart_and_replay) try {
    tester chain(setup_policy::preactivate_feature_and_new_bios);
-   chain.preactivate_builtin_protocol_features({builtin_protocol_feature_t::mldsa87_auth});
+   chain.preactivate_builtin_protocol_features({builtin_protocol_feature_t::falcon512_auth});
    chain.produce_block();
    const auto signers = make_signers();
    prepare_account(chain, signers);
@@ -217,7 +256,7 @@ BOOST_AUTO_TEST_CASE(snapshot_restart_and_replay) try {
    BOOST_REQUIRE(replay.control->is_builtin_activated(feature));
    const auto& auth = replay.control->get_authorization_manager();
    BOOST_CHECK(auth.get_permission({"alice"_n, "historical"_n}).auth.to_authority() == authority(signers[0].public_key()));
-   BOOST_CHECK(auth.get_permission({"alice"_n, "pqafter"_n}).auth.to_authority() == authority(signers[3].public_key()));
+   BOOST_CHECK(auth.get_permission({"alice"_n, "pqafter"_n}).auth.to_authority() == authority(signers[3].public_key().to_key_id()));
    BOOST_CHECK_THROW(replay.push_transaction(rejected), disabled_signature_type);
    auto pq = permission_transaction(replay, "replayed"_n, signers[3].public_key(), signers[3]);
    BOOST_REQUIRE(replay.push_transaction(pq));

@@ -1466,6 +1466,9 @@ namespace eosio::testing {
             case builtin_protocol_feature_t::disable_r1_transaction_signatures:
             case builtin_protocol_feature_t::disable_wa_transaction_signatures:
             case builtin_protocol_feature_t::disable_mldsa87_transaction_signatures:
+            case builtin_protocol_feature_t::disable_falcon1024_transaction_signatures:
+            case builtin_protocol_feature_t::disable_mldsa65_transaction_signatures:
+            case builtin_protocol_feature_t::disable_falcon512_transaction_signatures:
                continue;
             default:
                builtins.push_back( f.first );

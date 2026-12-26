@@ -3014,6 +3014,12 @@ struct controller_impl {
             return is_builtin_activated( builtin_protocol_feature_t::disable_wa_transaction_signatures );
          case fc::crypto::mldsa87::type_index:
             return is_builtin_activated( builtin_protocol_feature_t::disable_mldsa87_transaction_signatures );
+         case fc::crypto::falcon1024::type_index:
+            return is_builtin_activated( builtin_protocol_feature_t::disable_falcon1024_transaction_signatures );
+         case fc::crypto::mldsa65::type_index:
+            return is_builtin_activated( builtin_protocol_feature_t::disable_mldsa65_transaction_signatures );
+         case fc::crypto::falcon512::type_index:
+            return is_builtin_activated( builtin_protocol_feature_t::disable_falcon512_transaction_signatures );
          default:
             return false;
       }
